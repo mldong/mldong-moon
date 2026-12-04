@@ -64,9 +64,9 @@ pub fn[S : @port.TokenStore, P : @port.PermissionProvider, T : @svc.FileInfoServ
     }
     try {
       let content_type = header_of(request, "Content-Type")
-      let parsed = multipart_parse(raw, content_type)
-      let (filename, content, part_type) = match parsed {
-        Some(v) => v
+      let parts = multipart_parts(raw, content_type)
+      let (filename, content, part_type) = match file_part_of(parts) {
+        Some(p) => (p.filename, p.content, p.content_type)
         None => {
           responder.send_json(
             @core.fail(99999999, "multipart/form-data 文件域缺失"),
@@ -77,7 +77,12 @@ pub fn[S : @port.TokenStore, P : @port.PermissionProvider, T : @svc.FileInfoServ
           return
         }
       }
-      let object_type = query_of(request, "objectType")
+      // objectType 契约上是**表单字段**（runner / vben5 同形）；query 形态是本栈历史入口，留作兜底。
+      // 闸在 svc 调用之前：越界值一律 99999999 回信封，既不建目录也不落台账行
+      let form_type = field_text(parts, "objectType")
+      let query_type = query_of(request, "objectType")
+      let object_type =
+        normalize_object_type(if form_type.is_empty() { query_type } else { form_type })
       let row = svc.upload_file(ctx, filename, content, part_type, object_type)
       let body : Json = {
         // boot2 返回 {fullUrl, url, fileInfoId}：fullUrl 无域名配置时与 url 同值
@@ -208,7 +213,7 @@ pub fn[S : @port.TokenStore, P : @port.PermissionProvider, T : @svc.FileInfoServ
       @core.get_i64(body, "size").unwrap_or(0L),
       @core.text_or(body, "originalFilename", ""),
       @core.text_or(body, "contentType", ""),
-      @core.text_or(body, "objectType", ""),
+      normalize_object_type(@core.text_or(body, "objectType", "")),
     )
     // fileInfoId 一律字符串（全局约定 §5：雪花 id 出数字面量会在前端 JSON.parse 丢精度）
     let out : Json = {
@@ -267,6 +272,50 @@ fn need_file_info_id(body : Json) -> Int64 raise @core.MldongError {
     Some(v) if v > 0L => v
     _ => raise @core.MldongError::InvalidParam("fileInfoId 不能为空")
   }
+}
+
+///|
+/// objectType 写侧越界闸（契约 06-文件杂项「objectType 校验面」，UC-0601/0604；2026-12-04 案卷 §9）。
+/// 为什么必须拦：这个串由调用方直给（upload 的表单字段 / initiateMultipartUpload 的 body），
+/// 在家族契约的 local 平台上它直接参与落盘目录——本栈现读的 `LocalStorage::plan_object`
+/// 只用 `{root}/yyyyMM`，串本身暂时只落 `sys_file_info.object_type` 列，但存储端口是给云后端
+/// 复用的（谁都可能按契约拿它拼目录），闸必须立在边界而不是跟着某一版的拼法走。
+/// 读侧同族守卫是 `file_storage.mbt` 的 `local_object_path`（`..` 段一律当不存在），写侧此前是空的。
+/// 口径：先 trim（与 python/java/nestjs 三支同形）——空/全空白 → 回落 `default`；
+/// trim 后不匹配 `^[a-z0-9_-]{1,32}$` → 99999999 拒绝（`InvalidParam` 即此码）。
+/// **只剥首尾空白、不清洗串内**：`a/../b`、`..`、绝对路径、大写、超长一律拒，
+/// 清洗会让调用方传错永远看不出来。拒绝发生在 service 调用之前，天然无副作用
+/// （不建目录、不落盘、不写台账行）。
+fn normalize_object_type(raw : String) -> String raise @core.MldongError {
+  let value = raw.trim().to_owned()
+  if value.is_empty() {
+    "default"
+  } else if is_object_type_safe(value) {
+    value
+  } else {
+    raise @core.MldongError::InvalidParam(
+      "objectType 非法，只允许小写字母、数字、下划线和短横线，长度 1-32",
+    )
+  }
+}
+
+///|
+/// `^[a-z0-9_-]{1,32}$` 的手写等价判定：本栈没引 regex 依赖，逐字符分类即可
+/// （`core/query.mbt` 的列名白名单 `is_field_safe` 同手法）。长度按**字符**数（1..32），
+/// 控制字符与大小写越界、`/` `\` `.` 空格全部落进"非白名单字符"这一支。
+fn is_object_type_safe(v : String) -> Bool {
+  let n = v.length()
+  if n < 1 || n > 32 {
+    return false
+  }
+  let mut ok = true
+  for ch in v {
+    if !((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-') {
+      ok = false
+      break
+    }
+  }
+  ok
 }
 
 ///|
@@ -348,7 +397,7 @@ priv struct MPart {
 ///|
 /// 单个扫描器吃下**全部**分段（形状假设同旧版：boundary 行 --{b}\r\n、头块 \r\n\r\n 结束、
 /// 尾标 --{b}--）。uploadPart 要同时拿文件域与 partNumber/fileInfoId 文本域，
-/// upload 只要文件域——两边都走这里，不再养第二份 walker。
+/// upload 要文件域与 objectType 文本域——两边都走这里，不养第二份 walker。
 fn multipart_parts(raw : Bytes, content_type : String) -> Array[MPart] {
   let out : Array[MPart] = []
   let bidx = find_substring(content_type, "boundary=")
@@ -459,15 +508,6 @@ fn field_int64(parts : Array[MPart], name : String) -> Int64 raise @core.MldongE
     @string.parse_int64(text)
   } catch {
     _ => raise @core.MldongError::InvalidParam("表单字段非整数: " + name)
-  }
-}
-
-///|
-/// 兼容旧出口：只取文件域三元组（原文件名, 内容, part 的 Content-Type）
-fn multipart_parse(raw : Bytes, content_type : String) -> (String, Bytes, String)? {
-  match file_part_of(multipart_parts(raw, content_type)) {
-    Some(p) => Some((p.filename, p.content, p.content_type))
-    None => None
   }
 }
 

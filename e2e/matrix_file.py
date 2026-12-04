@@ -11,11 +11,13 @@ def post_json(path,body,token=None):
     except urllib.error.HTTPError as e:
         try: return json.load(e)
         except: return {'code':e.code}
-def upload(path,filename,content,token):
+def upload(path,filename,content,token,object_type='default'):
+    """objectType 走**表单字段**（契约 UC-0601，runner 同形）；传 None ＝整个字段不发（回落分支）"""
     b='----e2e'+uuid.uuid4().hex
+    ot=('--'+b+'\r\nContent-Disposition: form-data; name="objectType"\r\n\r\n'+object_type+'\r\n') if object_type is not None else ''
     body=('--'+b+'\r\nContent-Disposition: form-data; name="file"; filename="'+filename+'"\r\n'
           'Content-Type: text/plain\r\n\r\n'+content+'\r\n'
-          '--'+b+'\r\nContent-Disposition: form-data; name="objectType"\r\n\r\ndefault\r\n'
+          +ot+
           '--'+b+'--\r\n').encode()
     r=urllib.request.Request(B+path,data=body,method='POST')
     r.add_header('Content-Type','multipart/form-data; boundary='+b)
@@ -209,5 +211,48 @@ st,h,env=dl_env({},t)
 check('E11 空参 → 99999999（二选一都不给）', env['code']==99999999, str(env)[:90])
 r=post_json('/sys/fileInfo/remove',{'ids':[str(efid)]},t)
 check('E12 清理下载测试文件', r['code']==0, str(r)[:80])
+
+# ── F. objectType 写侧越界闸（契约 UC-0601/0604，2026-12-04 案卷 §9）──
+# 与 E8/E9 同族、方向相反：那两条拦读侧从 fileKey 爬到 root 之外，这组拦写侧把
+# 目录名/台账列直接交给调用方。判据三件：非法值 code=99999999 且 msg 点明 objectType、
+# 零副作用（不建目录/不落盘/不写 sys_file_info 行）、合法值仍 code=0（阳性对照，
+# 否则整组可以是"上传链路本身断了"式的假绿）。
+OT_FN='e2e_ot_'+uuid.uuid4().hex[:8]+'.txt'
+for label,ot in [('F1 相对穿越','../../../tmp/pwn'),('F2 中段穿越','a/../b'),
+                 ('F3 大写','Avatar'),('F4 超长 33','a'*33)]:
+    r=upload('/sys/fileInfo/upload',OT_FN,CONTENT,t,object_type=ot)
+    msg=str(r.get('msg') or '').strip()
+    check(label+' upload → 99999999 + msg 点明 objectType',
+          r['code']==99999999 and bool(msg) and 'objectType' in msg, str(r)[:110])
+# 四条非法上传同一个文件名：台账里查不到任何一行＝"不建行"（目录/落盘同批被拦在 svc 之前）
+r=post_json('/sys/fileInfo/page',{'pageNum':1,'pageSize':500,'m_LIKE_originalFilename':OT_FN},t)
+check('F5 非法 objectType 零副作用（sys_file_info 无行）',
+      r['code']==0 and (r.get('data') or {}).get('rows')==[], str(r)[:110])
+# 第二个写点：initiateMultipartUpload 的 objectType 走 JSON body，契约明写"不是同一个闸的复用"
+r=post_json('/sys/fileInfo/initiateMultipartUpload',{'size':'10','originalFilename':OT_FN+'.bin',
+                                                    'contentType':'text/plain','objectType':'doc/../../x'},t)
+msg=str(r.get('msg') or '').strip()
+check('F6 initiate 非法 objectType → 99999999 + msg 点明 objectType',
+      r['code']==99999999 and bool(msg) and 'objectType' in msg, str(r)[:110])
+r=post_json('/sys/fileInfo/page',{'pageNum':1,'pageSize':500,'m_LIKE_originalFilename':OT_FN+'.bin'},t)
+check('F7 initiate 被拒不建行（契约"非法值 99999999 且不建行"）',
+      r['code']==0 and (r.get('data') or {}).get('rows')==[], str(r)[:110])
+# 阳性对照 + 边界归一后入库的是同一个串
+r=upload('/sys/fileInfo/upload',OT_FN,CONTENT,t,object_type='avatar')
+ofid=(r.get('data') or {}).get('fileInfoId')
+check('F8 合法 avatar upload code=0（阳性对照）', r['code']==0 and isinstance(ofid,str), str(r)[:110])
+r=post_json('/sys/fileInfo/detail',{'id':str(ofid)},t)
+check('F9 台账 objectType=avatar', r['code']==0 and (r.get('data') or {}).get('objectType')=='avatar', str(r)[:110])
+# 回落分支：字段缺失 / 全空白都算"没传"，走 default 而不是报错
+r=upload('/sys/fileInfo/upload',OT_FN,CONTENT,t,object_type=None)
+nfid=(r.get('data') or {}).get('fileInfoId')
+check('F10 缺 objectType 回落 default 并 code=0', r['code']==0 and isinstance(nfid,str), str(r)[:110])
+r=post_json('/sys/fileInfo/detail',{'id':str(nfid)},t)
+check('F11 回落值落库为 default', r['code']==0 and (r.get('data') or {}).get('objectType')=='default', str(r)[:110])
+r=upload('/sys/fileInfo/upload',OT_FN,CONTENT,t,object_type='   ')
+wfid=(r.get('data') or {}).get('fileInfoId')
+check('F12 全空白回落 default 并 code=0', r['code']==0 and isinstance(wfid,str), str(r)[:110])
+r=post_json('/sys/fileInfo/remove',{'ids':[str(x) for x in (ofid,nfid,wfid) if x]},t)
+check('F13 清理 F 组台账行', r['code']==0, str(r)[:80])
 
 print('OK %d FAIL %d'%(ok,bad))
