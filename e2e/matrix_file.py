@@ -43,6 +43,19 @@ def upload_part_form(path,filename,content,part_number,file_info_id,token):
         try: return json.load(e)
         except: return {'code':e.code}
 
+def dl(path,body,token=None):
+    """受控下载：回 (status, headers, bytes)——信封与文件流都要看得见，不能只 json.load"""
+    r=urllib.request.Request(B+path,data=json.dumps(body).encode(),method='POST')
+    r.add_header('Content-Type','application/json')
+    if token: r.add_header('Authorization','Bearer '+token)
+    try:
+        with urllib.request.urlopen(r) as resp: return resp.status, dict(resp.headers), resp.read()
+    except urllib.error.HTTPError as e: return e.code, dict(e.headers), e.read()
+def dl_env(body,token=None):
+    st,h,b=dl('/sys/fileInfo/download',body,token)
+    try: return st,h,json.loads(b.decode('utf-8','replace'))
+    except Exception: return st,h,{'code':None,'msg':'<非 JSON 体 %d 字节>'%len(b)}
+
 ok=0;bad=0
 def check(name,cond,detail=''):
     global ok,bad
@@ -166,5 +179,35 @@ check('D19 清理空会话台账行', r['code']==0, str(r)[:80])
 # 未登录：四件套都要登录
 r=post_json('/sys/fileInfo/initiateMultipartUpload',{'size':1,'originalFilename':'x.bin'},'garbage')
 check('D20 未登录 initiate 99990403', r['code']==99990403, str(r)[:90])
+
+# ── E. 受控下载（2026-12-04 案卷 §4：仅登录态 + 流式 + RFC 5987 中文名 + 统一失败出口）──
+# 70000 字节 > 64KB 分块边界：只发首块的实现会在这里露出来（E2 逐字节比）
+EFN='受控下载_e2e_'+uuid.uuid4().hex[:8]+'.txt'
+EBIG='q'*70000
+r=upload('/sys/fileInfo/upload',EFN,EBIG,t)
+efid=(r.get('data') or {}).get('fileInfoId')
+check('E1 下载前置 upload', r['code']==0 and isinstance(efid,str), str(r)[:90])
+st,h,b=dl('/sys/fileInfo/download',{'fileInfoId':efid},t)
+check('E2 fileInfoId 流式取回逐字节一致(70000)', st==200 and b.decode()==EBIG, 'st=%s len=%s'%(st,len(b)))
+cd=h.get('Content-Disposition') or h.get('content-disposition') or ''
+check('E3 Content-Disposition 带 filename*=UTF-8 中文名', "filename*=UTF-8''" in cd and '%E5%8F%97%E6%8E%A7' in cd, cd[:100])
+check('E4 Content-Type 取台账值', (h.get('Content-Type') or h.get('content-type'))=='text/plain', str(h.get('Content-Type') or h.get('content-type')))
+st,h,b=dl('/sys/fileInfo/download',{'fileInfoId':efid,'bizType':'e2e','bizId':'1'},t)
+check('E5 bizType/bizId 透传不破流', b.decode()==EBIG, 'len=%s'%len(b))
+key=r['data']['url'].split('/uploadfiles/')[-1]
+st,h,b=dl('/sys/fileInfo/download',{'fileKey':key},t)
+check('E6 fileKey 真键可取（与 upload 落盘同址）', st==200 and b.decode()==EBIG, 'key=%s len=%s'%(key,len(b)))
+# 无 token：必须显式不带 Authorization 再发（已登录会话不等于这条通道免鉴权）
+st,h,env=dl_env({'fileInfoId':efid})
+check('E7 无 token 拒答 99990403（不回文件字节）', env['code']==99990403, 'st=%s %s'%(st,str(env)[:80]))
+for label,keyv in [('E8 相对穿越','../../../../Windows/win.ini'),('E9 绝对路径','/Windows/win.ini')]:
+    st,h,env=dl_env({'fileKey':keyv},t)
+    check(label+' → 99999999/文件不存在', env['code']==99999999 and env['msg']=='文件不存在', str(env)[:90])
+st,h,env=dl_env({'fileInfoId':'9'*18},t)
+check('E10 假 id → 99999999/文件不存在', env['code']==99999999 and env['msg']=='文件不存在', str(env)[:90])
+st,h,env=dl_env({},t)
+check('E11 空参 → 99999999（二选一都不给）', env['code']==99999999, str(env)[:90])
+r=post_json('/sys/fileInfo/remove',{'ids':[str(efid)]},t)
+check('E12 清理下载测试文件', r['code']==0, str(r)[:80])
 
 print('OK %d FAIL %d'%(ok,bad))

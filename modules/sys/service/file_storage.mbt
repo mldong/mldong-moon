@@ -35,6 +35,17 @@ pub(open) trait FileStorage {
   fn plan_object(Self, original_filename : String, ym : String) -> StoredObject
   /// 整对象写入（普通上传）
   async fn put_object(Self, object : StoredObject, content : Bytes) -> Unit raise @core.MldongError
+  /// 按区间读回对象（受控下载用，2026-12-04 案卷 §4）：调用方从 0 起循环取，
+  /// **取到短块（少于 length）即结束**——整对象读进内存正是这条通道要避免的事。
+  /// object_key 来自接口直传参数，实现方必须做归属校验，越界/不存在一律
+  /// raise InvalidParam("文件不存在")，不外泄存储路径。
+  /// s3/minio 后端＝GetObject 带 Range 头，形状天然一致。
+  async fn read_object(
+    Self,
+    object_key : String,
+    offset : Int64,
+    length : Int,
+  ) -> Bytes raise @core.MldongError
   /// 删对象（清理用；不存在即静默）
   async fn remove_object(Self, object : StoredObject) -> Unit raise @core.MldongError
   /// 开启分片会话并返回 uploadId（本地＝自生成；s3＝CreateMultipartUpload 的会话号）
@@ -76,6 +87,41 @@ pub fn LocalStorage::make(root : String) -> LocalStorage {
 fn multipart_dir(root : String, upload_id : String) -> String {
   // 点开头目录＝不属于任何对外对象，url 打不到（对外只暴露 /uploadfiles/yyyyMM/*）
   root + "/.multipart/" + upload_id
+}
+
+///|
+/// 对象键 → root 之内的本地盘路径（受控下载用）。
+/// 键是接口直传参数，`..` 段能爬到 root 之外，把"仅登录态"的端点变成任意文件读
+/// ⇒ 逐段判：出现 `..` 直接当"不存在"，不做解析式拼接；反斜杠按分隔符同判
+/// （native Windows 上 @fs 认它），`.` 段与首斜杠天然被空段过滤吃掉。
+/// 与 goframe LocalPath、gin/hertz LocalPath、fastapi _local_path、nestjs localPath 同形。
+fn local_object_path(root : String, object_key : String) -> String raise @core.MldongError {
+  let parts : Array[String] = []
+  let mut buf : Array[Char] = []
+  for ch in object_key {
+    if ch == '/' || ch == '\\' {
+      if !buf.is_empty() {
+        parts.push(String::from_array(buf))
+        buf = []
+      }
+    } else {
+      buf.push(ch)
+    }
+  }
+  if !buf.is_empty() {
+    parts.push(String::from_array(buf))
+  }
+  let mut out = root
+  for p in parts {
+    if p == "." {
+      continue
+    }
+    if p == ".." {
+      raise @core.MldongError::InvalidParam("文件不存在")
+    }
+    out = out + "/" + p
+  }
+  out
 }
 
 ///|
@@ -125,6 +171,41 @@ pub impl FileStorage for LocalStorage with fn put_object(self, object, content) 
 pub impl FileStorage for LocalStorage with fn remove_object(self, object) {
   let _ = self
   fs_drop_if_exists(object.base_path + "/" + object.filename)
+}
+
+///|
+/// 分块读对象：先按 size 夹住请求长度（越过 EOF 回空块＝读结束信号），
+/// 打不开/读不动一律归一成「文件不存在」——存储路径与底层错误串不外泄给客户端。
+pub impl FileStorage for LocalStorage with fn read_object(self, object_key, offset, length) {
+  let path = local_object_path(self.root, object_key)
+  let file = try {
+    @fs.open(path, mode=ReadOnly)
+  } catch {
+    _ => raise @core.MldongError::InvalidParam("文件不存在")
+  }
+  let size = file.size() catch {
+    _ => {
+      let _ = file.close()
+      // 目录、权限、半态文件都落这里：@fs 的错误串带绝对路径，不能进 msg
+      // （goframe/nestjs/laravel 同策＝一律归一成「文件不存在」）
+      raise @core.MldongError::InvalidParam("文件不存在")
+    }
+  }
+  let remain = size - offset
+  if remain <= 0L {
+    let _ = file.close()
+    b""
+  } else {
+    let want = if length.to_int64() < remain { length } else { remain.to_int() }
+    let data = file.read_exactly_at(want, position=offset) catch {
+      _ => {
+        let _ = file.close()
+        raise @core.MldongError::InvalidParam("文件不存在")
+      }
+    }
+    let _ = file.close()
+    data
+  }
 }
 
 ///|
@@ -191,6 +272,7 @@ pub extend LocalStorage with FileStorage::{
   is_support_multipart,
   plan_object,
   put_object,
+  read_object,
   remove_object,
   initiate_multipart,
   put_part,

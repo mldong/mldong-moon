@@ -102,6 +102,76 @@ pub fn[S : @port.TokenStore, P : @port.PermissionProvider, T : @svc.FileInfoServ
       }
     }
   }
+  // 受控下载（2026-12-04 案卷 §4）：与 upload 同形＝仅登录、无权限码（未列进 policy()）；
+  // fileInfoId 或 fileKey 二选一，bizType/bizId 只透传不消费。
+  // 响应面是二进制流，不能走 @web.wrap 的 JSON 信封 ⇒ 直写 responder（与 upload 同款手兜信封）。
+  let download_handler : @mb.Handler = async fn(request, responder) {
+    let ctx = @web.ctx_of(request)
+    let mut headers_out = false
+    try {
+      let body = @web.json_body(request)
+      let id = match @core.get_i64(body, "fileInfoId") {
+        Some(v) => v
+        None => 0L
+      }
+      let (object_key, filename, content_type) = svc.download_target(
+        ctx,
+        id,
+        @core.text_or(body, "fileKey", ""),
+      )
+      let ct = if content_type.is_empty() { "application/octet-stream" } else { content_type }
+      // 先取第一块再发头：对象不存在/越界必须回统一信封，不能先把 200 + 文件头写出去
+      // （laravel readStream→null、goframe Download 开流成功后才写头，同一口径）
+      let mut chunk = svc.read_object(ctx, object_key, 0L, DOWNLOAD_CHUNK)
+      // respond/write/flush 都自带写侧错误档（moonback 的 Responder 方法是 raise 的，
+      // pkg.generated.mbti 不显式标效果）⇒ 全部就地吃掉，外层 catch 才绑得到 MldongError
+      let writer = responder.respond(
+        status=200,
+        headers=[
+          ("Content-Type", ct),
+          ("Content-Disposition", content_disposition(filename)),
+        ],
+      ) catch {
+        // 头都发不出去＝传输故障，不是"文件不存在"（别把连接问题报成业务档）
+        _ => raise @core.MldongError::Internal("下载响应写出失败")
+      }
+      headers_out = true
+      // 分块搬运：一块 64KB，取到短块即结束——整对象进内存正是这条通道要避免的事
+      let mut offset = chunk.length().to_int64()
+      let mut more = true
+      while more {
+        let n = chunk.length()
+        if n > 0 {
+          // 写不动＝客户端断开，这边除了收尾没有可挽回的动作，错误不外抛
+          writer.write(chunk) catch {
+            _ => ()
+          }
+          writer.flush() catch {
+            _ => ()
+          }
+        }
+        if n < DOWNLOAD_CHUNK {
+          more = false
+        } else {
+          chunk = svc.read_object(ctx, object_key, offset, DOWNLOAD_CHUNK)
+          offset = offset + n.to_int64()
+        }
+      }
+    } catch {
+      e => {
+        // 头已发出＝这题只能断流，再写信封会把 JSON 拼进文件体里（客户端拿到脏字节）；
+        // 头没发出＝按统一失败出口回信封，与 @web.wrap 同档
+        if !headers_out {
+          responder.send_json(
+            { "code": e.code(), "msg": e.message(), "data": Json::null() },
+            headers=[("Content-Type", "application/json; charset=utf-8")],
+          ) catch {
+            _ => ()
+          }
+        }
+      }
+    }
+  }
   // 前端文件列表回查（fileInfoIds 逗号分隔串）
   let by_ids_handler : @mb.Handler = @web.wrap(async fn(request) -> Json raise @core.MldongError {
     let ctx = @web.ctx_of(request)
@@ -181,6 +251,7 @@ pub fn[S : @port.TokenStore, P : @port.PermissionProvider, T : @svc.FileInfoServ
     @core.ok_empty()
   })
   g.post(ctx, "/sys/fileInfo/upload", upload_handler)
+  g.post(ctx, "/sys/fileInfo/download", download_handler)
   g.post(ctx, "/sys/fileInfo/getFileInfoByIds", by_ids_handler)
   g.post(ctx, "/sys/fileInfo/page", page_handler)
   g.post(ctx, "/sys/fileInfo/initiateMultipartUpload", initiate_multipart_handler)
@@ -203,6 +274,57 @@ fn header_of(request : @mb.Request, name : String) -> String {
   match request.headers.get(name) {
     Some(v) => v.to_owned()
     None => ""
+  }
+}
+
+///|
+/// 受控下载的分块大小（64KB，与 @fs 读侧惯例同档）
+const DOWNLOAD_CHUNK : Int = 65536
+
+///|
+/// RFC 5987/6266 下载头：ASCII 兜底 filename ＋ UTF-8 真名 filename*，
+/// 中文名不再靠前端 blob 兜底（与 goframe/gin/fastapi/flask/django/nestjs 同形）。
+fn content_disposition(filename : String) -> String {
+  let name = if filename.is_empty() { "file" } else { filename }
+  let ascii : Array[Char] = []
+  for ch in name {
+    if ch >= ' ' && ch <= '~' && ch != '"' && ch != '\\' {
+      ascii.push(ch)
+    }
+  }
+  let fallback_text = String::from_array(ascii).trim().to_owned()
+  let fallback = if fallback_text.is_empty() { "file" } else { fallback_text }
+  "attachment; filename=\"" + fallback + "\"; filename*=UTF-8''" + percent_encode(name)
+}
+
+///|
+/// RFC 5987 ext-value 的百分号编码：unreserved = A-Za-z0-9-._~，其余逐字节 %XX。
+/// 按**字节**遍历（中文名是多字节，按 Char 编会漏掉高位字节）；本栈没有现成的 uri 件出口，
+/// 这里只需字节级映射，不为一个头引入依赖。
+fn percent_encode(text : String) -> String {
+  let mut out = ""
+  for b in @utf8.encode(text) {
+    let v = b.to_int()
+    let digit = v >= 48 && v <= 57
+    let upper = v >= 65 && v <= 90
+    let lower = v >= 97 && v <= 122
+    let mark = v == 45 || v == 46 || v == 95 || v == 126
+    if digit || upper || lower || mark {
+      out = out + v.unsafe_to_char().to_string()
+    } else {
+      out = out + "%" + hex_digit(v / 16) + hex_digit(v % 16)
+    }
+  }
+  out
+}
+
+///|
+/// 半字节 → 大写十六进制字符（0-9A-F）
+fn hex_digit(n : Int) -> String {
+  if n < 10 {
+    ('0'.to_int() + n).unsafe_to_char().to_string()
+  } else {
+    ('A'.to_int() + n - 10).unsafe_to_char().to_string()
   }
 }
 

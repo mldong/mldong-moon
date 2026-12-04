@@ -56,6 +56,7 @@
 | `/dev/schema/column/list` | `dev:schema:columnList` | 列清单裸切面（信息模式 + gen 字段类型映射；与台账面并存，gen 代码生成器专用） |
 | `/sys/message/{save,remove,update,detail,page,setRead,getUnreadCount,getUnreadCountGroupByBizType}` | save/update 挂码，其余仅登录 | 站内信（boot2 8 端点同位）：**接收人隔离**（读写全强制 receiver=当前用户）+ **appCode 端隔离**（biz_type 前缀自动补 + LIKE 过滤，BS/APP 互不可见）；setRead ids 空=本域全部已读；分页 bizTypes 过滤自动补前缀 |
 | `/sys/fileInfo/{save,remove,update,detail,page,upload,getFileInfoByIds}` | CRUD 挂码，upload/byIds 仅登录 | 文件（boot2 同位）：upload multipart 本地盘直写 `{MLDONG_UPLOAD_PATH:-./uploadfiles}/yyyyMM/objectId.ext` 返 `{url,fullUrl,fileInfoId}`；getFileInfoByIds 逗号串回查 Ant 形状 `{id,uid,name,url,status:"done"}`；remove 物理删（family 表无 is_deleted 列） |
+| `/sys/fileInfo/download` | 仅登录 | 受控下载（hub 案卷 2026-12-04 §4）：入参 `{fileInfoId}` 或 `{fileKey}` 二选一，`bizType/bizId` 只透传不消费；**先读首块再发头**，流式回文件（64KB 一块）+ `Content-Disposition` RFC 5987 中文名；对象键取台账 `path` 列去首斜杠，`..` 段与反斜杠一律当不存在 → `99999999/文件不存在`；本栈没有静态直链面，这条端点是唯一能取回字节的通道 |
 | `/sys/fileInfo/initiateMultipartUpload` | 仅登录 | 分片初始化（UC-0604）：入参 `{size,originalFilename,contentType?,objectType?}`，返 `{fileInfoId(str),uploadId}`；**url 这一步就写入台账**（本地盘有确定性地址）；表无 upload_id 列 ⇒ 会话号落 `attr` JSON |
 | `/sys/fileInfo/uploadPart` | 仅登录 | 单枚分片落盘（multipart 表单：file/partNumber/fileInfoId），暂存 `{root}/.multipart/{uploadId}/part_{n:05d}`；同序号重写＝覆盖（台账序号不追加出两份） |
 | `/sys/fileInfo/completeMultipartUpload` | 仅登录 | 合并（UC-0605）：**按 partNumber 排序**拼接（不看到达序）→ 回写真实 size/sizeInfo → 清暂存；返 `{fullUrl,url,fileInfoId}`；一片未传就 complete → 业务失败 |

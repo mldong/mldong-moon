@@ -20,6 +20,23 @@ pub(open) trait FileInfoService {
   ) -> @entity.FileInfo raise @core.MldongError
   /// 前端文件列表回查（boot2 AntUploadModel 同形：id/uid/name/url/status）
   async fn list_ant_by_ids(Self, @core.Ctx, Array[Int64]) -> Array[Json] raise @core.MldongError
+  /// 受控下载目标（2026-12-04 案卷 §4）：fileInfoId 查行、fileKey 直取，二选一。
+  /// 返回 (对象键, 下载文件名, content_type)；取不到一律 InvalidParam("文件不存在")＝99999999。
+  async fn download_target(
+    Self,
+    @core.Ctx,
+    file_info_id : Int64,
+    file_key : String,
+  ) -> (String, String, String) raise @core.MldongError
+  /// 分块读对象（转调存储端口）：控制器只握 service 端口，不直连 storage，
+  /// 这一层是纯透传——留在这里是为了让"流式取字节"这件事有个 web-free 的入口。
+  async fn read_object(
+    Self,
+    @core.Ctx,
+    object_key : String,
+    offset : Int64,
+    length : Int,
+  ) -> Bytes raise @core.MldongError
   /// 分片上传初始化（boot2 initiateMultipartUpload 同位）：先落台账行，返回 (fileInfoId, uploadId)。
   /// url 在初始化时就写入记录（契约 UC-0604）；实现体见 fileinfo_multipart.mbt
   async fn initiate_multipart(
@@ -230,9 +247,78 @@ pub impl[R : @dao.FileInfoDao, S : FileStorage] FileInfoService for FileInfoServ
 }
 
 ///|
+/// 键/路径的最后一段（fileKey 直传时没有台账名，只能拿它兜下载文件名）
+fn last_segment(key : String) -> String {
+  let mut last = ""
+  let mut buf : Array[Char] = []
+  for ch in key {
+    if ch == '/' || ch == '\\' {
+      last = String::from_array(buf)
+      buf = []
+    } else {
+      buf.push(ch)
+    }
+  }
+  let tail = String::from_array(buf)
+  if tail.is_empty() { last } else { tail }
+}
+
+///|
+pub impl[R : @dao.FileInfoDao, S : FileStorage] FileInfoService for FileInfoServiceImpl[R, S] with fn download_target(
+  self,
+  _ctx,
+  file_info_id,
+  file_key,
+) {
+  // 入参二选一（案卷 §4）：id 走台账，fileKey 由调用方直传（归属校验在存储端口那侧）
+  if file_info_id != 0L {
+    let row = match self.dao.find_by_id(file_info_id) {
+      Some(d) => d
+      None => raise @core.MldongError::InvalidParam("文件不存在")
+    }
+    // 键取 path——两条写入路径都由 plan_object 落成 /yyyyMM/filename；
+    // 去首斜杠交给存储拼 root（url 反推会连前缀一起进来，本栈 url 没有可信的配置域名）
+    let key = match row.path {
+      Some(p) => if p.has_prefix("/") { p[1:].to_owned() } else { p }
+      None => ""
+    }
+    if key.is_empty() {
+      raise @core.MldongError::InvalidParam("文件不存在")
+    }
+    let named = match row.original_filename {
+      Some(n) => n
+      None => ""
+    }
+    let named = if named.is_empty() { last_segment(key) } else { named }
+    let ct = match row.content_type {
+      Some(c) => c
+      None => ""
+    }
+    (key, named, ct)
+  } else if !file_key.is_empty() {
+    (file_key, last_segment(file_key), "")
+  } else {
+    raise @core.MldongError::InvalidParam("文件不存在")
+  }
+}
+
+///|
+pub impl[R : @dao.FileInfoDao, S : FileStorage] FileInfoService for FileInfoServiceImpl[R, S] with fn read_object(
+  self,
+  _ctx,
+  object_key,
+  offset,
+  length,
+) {
+  self.storage.read_object(object_key, offset, length)
+}
+
+///|
 pub extend FileInfoServiceImpl with FileInfoService::{
   upload_file,
   list_ant_by_ids,
+  download_target,
+  read_object,
   initiate_multipart,
   upload_part,
   complete_multipart,
