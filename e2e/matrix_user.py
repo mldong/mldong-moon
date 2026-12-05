@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-import json,urllib.request,time
+import json,urllib.request,time,base64,uuid
 UNAME='v2user'+str(int(time.time())%100000)
 import os
 B=os.environ.get('BASE','http://127.0.0.1:18680')
@@ -9,6 +9,21 @@ def post(path,body,token=None,extra=None):
     if token: req.add_header('Authorization','Bearer '+token)
     if extra:
         for k,v in extra.items(): req.add_header(k,v)
+    try:
+        with urllib.request.urlopen(req) as r: return json.load(r)
+    except urllib.error.HTTPError as e:
+        try: return json.load(e)
+        except: return {'code':e.code}
+def upload(path,filename,content,token,object_type='default',content_type='text/plain'):
+    """头像真链路用（2026-12-05 案卷 §4-2）：multipart 表单字段 objectType，与 runner/matrix_file 同形"""
+    b='----e2e'+uuid.uuid4().hex
+    ot=('--'+b+'\r\nContent-Disposition: form-data; name="objectType"\r\n\r\n'+object_type+'\r\n')
+    head=('--'+b+'\r\nContent-Disposition: form-data; name="file"; filename="'+filename+'"\r\n'
+          'Content-Type: '+content_type+'\r\n\r\n')
+    body=head.encode()+(content if isinstance(content,bytes) else content.encode())+('\r\n'+ot+'--'+b+'--\r\n').encode()
+    req=urllib.request.Request(B+path,data=body,method='POST')
+    req.add_header('Content-Type','multipart/form-data; boundary='+b)
+    req.add_header('Authorization','Bearer '+token)
     try:
         with urllib.request.urlopen(req) as r: return json.load(r)
     except urllib.error.HTTPError as e:
@@ -60,10 +75,15 @@ check('U14 旧密错拒', r['code']==99990004, str(r))
 t=post('/sys/login',{'userName':'superAdmin','password':'abc12345'})['data']['token']
 r=post('/sys/user/updatePwd',{'password':'abc12345','newPassword':'123456'},t)  # 还原默认密码
 check('U15 还原默认密码', r['code']==0)
-r=post('/sys/user/updateAvatar',{'avatar':'https://cdn.example.com/a.png'},t)
-check('U16 updateAvatar', r['code']==0)
+PNG=base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==')
+up=upload('/sys/fileInfo/upload','e2e_avatar_'+uuid.uuid4().hex[:8]+'.png',PNG,t,object_type='avatar',content_type='image/png')
+ud=(up.get('data') or {}); av_url=ud.get('url'); av_id=ud.get('fileInfoId')
+check('U15b 头像上传 code=0 + url 以 .png 结尾', up['code']==0 and isinstance(av_url,str) and av_url.lower().endswith('.png'), str(up)[:120])
+r=post('/sys/user/updateAvatar',{'avatar':av_url},t)
+check('U16 updateAvatar', r['code']==0, str(r)[:90])
 r=post('/sys/user/info',{},t)
-check('U17 info 带头像', r['data']['avatar']=='https://cdn.example.com/a.png')
+check('U17 info 回显上传 url', r['code']==0 and r['data']['avatar']==av_url, 'want=%s got=%s'%(av_url, (r.get('data') or {}).get('avatar')))
+if av_id: post('/sys/fileInfo/remove',{'ids':[av_id]},t)
 
 # ---- 在线用户族 ----
 r=post('/sys/user/onlineUserList',{},t)

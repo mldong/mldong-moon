@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # 文件矩阵（~9 例）——upload multipart / getFileInfoByIds / remove / 负向；boot2 FileInfo 对齐
-import json,urllib.request,os,uuid
+import base64,json,urllib.request,os,uuid
 B=os.environ.get('BASE','http://127.0.0.1:18680')
 def post_json(path,body,token=None):
     r=urllib.request.Request(B+path,data=json.dumps(body).encode(),method='POST')
@@ -11,14 +11,14 @@ def post_json(path,body,token=None):
     except urllib.error.HTTPError as e:
         try: return json.load(e)
         except: return {'code':e.code}
-def upload(path,filename,content,token,object_type='default'):
-    """objectType 走**表单字段**（契约 UC-0601，runner 同形）；传 None ＝整个字段不发（回落分支）"""
+def upload(path,filename,content,token,object_type='default',content_type='text/plain'):
+    """objectType 走**表单字段**（契约 UC-0601，runner 同形）；传 None ＝整个字段不发（回落分支）
+    content 可传 str 或 bytes；content_type 供图片腿发真 image/png"""
     b='----e2e'+uuid.uuid4().hex
     ot=('--'+b+'\r\nContent-Disposition: form-data; name="objectType"\r\n\r\n'+object_type+'\r\n') if object_type is not None else ''
-    body=('--'+b+'\r\nContent-Disposition: form-data; name="file"; filename="'+filename+'"\r\n'
-          'Content-Type: text/plain\r\n\r\n'+content+'\r\n'
-          +ot+
-          '--'+b+'--\r\n').encode()
+    head=('--'+b+'\r\nContent-Disposition: form-data; name="file"; filename="'+filename+'"\r\n'
+          'Content-Type: '+content_type+'\r\n\r\n')
+    body=head.encode()+(content if isinstance(content,bytes) else content.encode())+('\r\n'+ot+'--'+b+'--\r\n').encode()
     r=urllib.request.Request(B+path,data=body,method='POST')
     r.add_header('Content-Type','multipart/form-data; boundary='+b)
     r.add_header('Authorization','Bearer '+token)
@@ -73,6 +73,22 @@ r=upload('/sys/fileInfo/upload',FN,CONTENT,t)
 check('A1 upload code=0 + url/fileInfoId', r['code']==0 and isinstance(r['data'],dict) and 'url' in r['data'] and isinstance(r['data']['fileInfoId'],str), str(r)[:110])
 fid=r['data']['fileInfoId'] if r['code']==0 else None
 check('A2 url 形状 /uploadfiles/yyyyMM/', r['code']==0 and r['data']['url'].startswith('/uploadfiles/') and r['data']['url'].endswith('.txt'), str(r.get('data',{}).get('url')))
+# 图片腿（2026-12-05 案卷 §4-1）：文本件证不了 ext/后缀/fullUrl，补一条真 image/png
+PNG=base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==')
+PFN='e2e_img_'+uuid.uuid4().hex[:8]+'.png'
+r=upload('/sys/fileInfo/upload',PFN,PNG,t,object_type='avatar',content_type='image/png')
+dim=(r.get('data') or {}); pid=dim.get('fileInfoId')
+check('A3 图片 upload code=0 + fullUrl 非空', r['code']==0 and isinstance(dim.get('fullUrl'),str) and dim['fullUrl'].strip()!='' and isinstance(pid,str), str(r)[:120])
+r=post_json('/sys/fileInfo/getFileInfoByIds',{'fileInfoIds':pid},t)
+rows=r.get('data') if isinstance(r.get('data'),list) else []
+row=rows[0] if rows else {}
+check('A4 图片回读 url 以 .png 结尾', r['code']==0 and str(row.get('url','')).lower().endswith('.png'), str(row)[:120])
+# Ant 形状每栈字段不一（moon 这份没有 ext/isImage，前端按扩展名自算）⇒ ext 走 detail 面硬断
+r=post_json('/sys/fileInfo/detail',{'id':pid},t)
+det=r.get('data') or {}
+check('A4b detail ext=png 且 objectType=avatar', r['code']==0 and str(det.get('ext','')).lower()=='png' and det.get('objectType')=='avatar', str(det)[:120])
+r=post_json('/sys/fileInfo/remove',{'ids':[pid]},t)
+check('A5 清理图片测试件', r['code']==0, str(r)[:80])
 
 # ── B. getFileInfoByIds 契约（UC-0602/0606）──
 r=post_json('/sys/fileInfo/getFileInfoByIds',{'fileInfoIds':fid},t)
