@@ -17,4 +17,7 @@ import {
   "mldong/moon-sys/repository" @repo,
   "mldong/moon-sys/service" @svc,
   "moonbitlang/moonback" @mb,
+  "moonbitstack/mooncrypt/hash/sha2" @sha2,
+  "moonbitstack/mooncrypt/mac/hmac" @hmac,
+  "moonbitstack/mooncrypt/spec" @spec,
 }

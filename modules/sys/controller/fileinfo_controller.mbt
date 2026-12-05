@@ -13,6 +13,9 @@ pub fn fileinfo_policy() -> @guard.RoutePolicy {
     .rule(@guard.RouteRule::make("/sys/fileInfo/remove", ["sys:fileInfo:remove"]))
     .rule(@guard.RouteRule::make("/sys/fileInfo/detail", ["sys:fileInfo:detail"]))
     .rule(@guard.RouteRule::make("/sys/fileInfo/page", ["sys:fileInfo:page"]))
+    // 外部预览取流端免登录（2026-12-05 案卷 §3.2）：kkFileView 服务端回源不带会话，
+    // 凭证就是签名 token。`/**` 只吃 preview/ 下面的段，previewLink（需登录）不受影响。
+    .exempt("/sys/fileInfo/preview/**")
 }
 
 ///|
@@ -20,6 +23,9 @@ pub fn[S : @port.TokenStore, P : @port.PermissionProvider, T : @svc.FileInfoServ
   ctx : @mb.ModuleContext,
   svc : T,
   g : @mbguard.Guard[S, P],
+  /// 系统参数读链（env 优先 → sys_config → 默认空串）：holder 经模块装配闭包注入，
+  /// 控制器不依赖 holder 类型（login_controller 的 captcha_flag_of 同一姿势）
+  config_of : (String) -> String,
 ) -> Unit raise {
   let remove_handler : @mb.Handler = @web.wrap(async fn(request) -> Json raise @core.MldongError {
     let ctx = @web.ctx_of(request)
@@ -246,6 +252,167 @@ pub fn[S : @port.TokenStore, P : @port.PermissionProvider, T : @svc.FileInfoServ
     svc.abort_multipart(ctx, need_file_info_id(@web.json_body(request)))
     @core.ok_empty()
   })
+  // 外部预览签发（POST /sys/fileInfo/previewLink，2026-12-05 案卷 §3.2）：鉴权档同
+  // upload/download＝仅登录、无权限码（main 已关推导，未列进 policy rule 就是这个档）。
+  // 三件配置任一为空＝功能关闭：回 externalPreviewUrl=null + expiresIn=0，**不是错误**——
+  // 前端据此回落"该类型暂不支持在线预览"，内置四类预览与下载链路零变化。
+  let preview_link_handler : @mb.Handler = @web.wrap(async fn(request) -> Json raise @core.MldongError {
+    let ctx = @web.ctx_of(request)
+    let id = need_file_info_id(@web.json_body(request))
+    let row = try {
+      svc.find_by_id(ctx, id)
+    } catch {
+      // 台账没这行按契约文案回 99999999（与 download 同档，B4 判据吃这句）；
+      // 连不上库这类故障原样上抛，别拿业务话术盖住事故
+      e => raise (
+        if e.code() == 99990002 {
+          @core.MldongError::InvalidParam("文件不存在")
+        } else {
+          e
+        }
+      )
+    }
+    // 文档件在通用签发口一律拒（防绕开文档模块 ACL，案卷 §3.4）；文案指回文档入口
+    if row.object_type == Some("doc") {
+      raise @core.MldongError::InvalidParam("文档文件请从文档入口访问")
+    }
+    let link = preview_external_url(
+      config_of("PREVIEW_SERVICE_URL"),
+      preview_base_of(config_of, request),
+      config_of("PREVIEW_LINK_SECRET"),
+      id.to_string(),
+      opt_text(row.original_filename),
+      opt_text(row.ext),
+      @core.epoch_secs(),
+    )
+    let out : Json = {
+      "externalPreviewUrl": match link {
+        Some(u) => Json::string(u)
+        None => Json::null()
+      },
+      "expiresIn": Json::number(if link is Some(_) { LINK_TTL.to_double() } else { 0.0 }),
+    }
+    @core.ok_data(out)
+  })
+  // 外部预览取流（GET /sys/fileInfo/preview/{token}/{filename}）：kkFileView 服务端回源不带会话，
+  // 凭证就是签名 token ⇒ 免登录（fileinfo_policy 里 exempt 掉 preview/ 这一层前缀）。
+  // 与其余端点不同，这里必须回**真实 HTTP 状态**：410 过期 / 403 签名非法或文档件 / 404 台账没这行。
+  // 套上"HTTP 恒 200 + body code"信封，预览服务会把错误 JSON 当成文件内容存下来（＝坏缓存）。
+  let preview_stream_handler : @mb.Handler = async fn(request, responder) {
+    let ctx = @web.ctx_of(request)
+    let token = path_param_of(request, "token").to_owned()
+    let fid = try {
+      verify_token(token, config_of("PREVIEW_LINK_SECRET"), @core.epoch_secs())
+    } catch {
+      Expired => {
+        responder.send_json(
+          preview_error_body(410, "预览链接已过期"),
+          status=410,
+          headers=[("Content-Type", "application/json; charset=utf-8")],
+        ) catch {
+          _ => ()
+        }
+        return
+      }
+      Invalid => {
+        responder.send_json(
+          preview_error_body(403, "预览链接无效"),
+          status=403,
+          headers=[("Content-Type", "application/json; charset=utf-8")],
+        ) catch {
+          _ => ()
+        }
+        return
+      }
+    }
+    // id 段解不出整数＝token 不是我们签的（形状闸在 verify_token，这里是数值闸）
+    let id = try {
+      @string.parse_int64(fid)
+    } catch {
+      _ => {
+        responder.send_json(
+          preview_error_body(403, "预览链接无效"),
+          status=403,
+          headers=[("Content-Type", "application/json; charset=utf-8")],
+        ) catch {
+          _ => ()
+        }
+        return
+      }
+    }
+    // 台账行只用来判文档件：查不到（或查不动）一律按 404 回，不把内部异常文案吐给外部服务
+    let row = try {
+      svc.find_by_id(ctx, id)
+    } catch {
+      _ => {
+        responder.send_json(
+          preview_error_body(404, "文件不存在"),
+          status=404,
+          headers=[("Content-Type", "application/json; charset=utf-8")],
+        ) catch {
+          _ => ()
+        }
+        return
+      }
+    }
+    if row.object_type == Some("doc") {
+      responder.send_json(
+        preview_error_body(403, "文档文件请从文档入口访问"),
+        status=403,
+        headers=[("Content-Type", "application/json; charset=utf-8")],
+      ) catch {
+        _ => ()
+      }
+      return
+    }
+    let mut headers_out = false
+    try {
+      let (key, name, raw_ct) = svc.download_target(ctx, id, "")
+      let ct = if raw_ct.is_empty() { "application/octet-stream" } else { raw_ct }
+      // 先取首块再发头（同 download）：对象不在不能先把 200 + inline 头写出去
+      let mut chunk = svc.read_object(ctx, key, 0L, DOWNLOAD_CHUNK)
+      let writer = responder.respond(
+        status=200,
+        headers=[
+          ("Content-Type", ct),
+          ("Content-Disposition", content_disposition_kind(name, "inline")),
+        ],
+      ) catch {
+        _ => raise @core.MldongError::Internal("预览响应写出失败")
+      }
+      headers_out = true
+      let mut offset = chunk.length().to_int64()
+      let mut more = true
+      while more {
+        let n = chunk.length()
+        if n > 0 {
+          writer.write(chunk) catch {
+            _ => ()
+          }
+          writer.flush() catch {
+            _ => ()
+          }
+        }
+        if n < DOWNLOAD_CHUNK {
+          more = false
+        } else {
+          chunk = svc.read_object(ctx, key, offset, DOWNLOAD_CHUNK)
+          offset = offset + n.to_int64()
+        }
+      }
+    } catch {
+      _ => if !headers_out {
+        // 头未出＝回契约 404；头已出＝只能断流，再拼 JSON 会把信封写进文件体（同 download 口径）
+        responder.send_json(
+          preview_error_body(404, "文件不存在"),
+          status=404,
+          headers=[("Content-Type", "application/json; charset=utf-8")],
+        ) catch {
+          _ => ()
+        }
+      }
+    }
+  }
   g.post(ctx, "/sys/fileInfo/upload", upload_handler)
   g.post(ctx, "/sys/fileInfo/download", download_handler)
   g.post(ctx, "/sys/fileInfo/getFileInfoByIds", by_ids_handler)
@@ -254,6 +421,8 @@ pub fn[S : @port.TokenStore, P : @port.PermissionProvider, T : @svc.FileInfoServ
   g.post(ctx, "/sys/fileInfo/uploadPart", upload_part_handler)
   g.post(ctx, "/sys/fileInfo/completeMultipartUpload", complete_multipart_handler)
   g.post(ctx, "/sys/fileInfo/abortMultipartUpload", abort_multipart_handler)
+  g.post(ctx, "/sys/fileInfo/previewLink", preview_link_handler)
+  g.get(ctx, "/sys/fileInfo/preview/:token/:filename", preview_stream_handler)
 }
 
 ///|
@@ -325,6 +494,14 @@ const DOWNLOAD_CHUNK : Int = 65536
 /// RFC 5987/6266 下载头：ASCII 兜底 filename ＋ UTF-8 真名 filename*，
 /// 中文名不再靠前端 blob 兜底（与 goframe/gin/fastapi/flask/django/nestjs 同形）。
 fn content_disposition(filename : String) -> String {
+  content_disposition_kind(filename, "attachment")
+}
+
+///|
+/// 带 disposition 档位的那一条：预览回源要 `inline`（浏览器/预览服务就地渲染而不是存盘），
+/// 其余一律按 `attachment` 收——不给调用方把头拼坏的机会（fastapi build_content_disposition 同形）
+fn content_disposition_kind(filename : String, disposition : String) -> String {
+  let kind = if disposition == "inline" { "inline" } else { "attachment" }
   let name = if filename.is_empty() { "file" } else { filename }
   let ascii : Array[Char] = []
   for ch in name {
@@ -334,7 +511,7 @@ fn content_disposition(filename : String) -> String {
   }
   let fallback_text = String::from_array(ascii).trim().to_owned()
   let fallback = if fallback_text.is_empty() { "file" } else { fallback_text }
-  "attachment; filename=\"" + fallback + "\"; filename*=UTF-8''" + percent_encode(name)
+  kind + "; filename=\"" + fallback + "\"; filename*=UTF-8''" + percent_encode(name)
 }
 
 ///|
@@ -586,4 +763,46 @@ fn header_param(head : String, key : String) -> String? {
     return Some(rest)
   }
   None
+}
+
+///|
+/// 取流端的错误体：仍是统一三键 code/msg/data，差别只在 HTTP 状态码是真的（案卷 §3.2）
+fn preview_error_body(status : Int32, msg : String) -> Json {
+  {
+    "code": Json::number(status.to_double()),
+    "msg": Json::string(msg),
+    "data": Json::null(),
+  }
+}
+
+///|
+/// 没配 PUBLIC_BASE_URL 时按当前请求头兜底拼 origin。
+/// 反代/容器场景必须由 PUBLIC_BASE_URL 显式给对外值——预览服务回访不到内网地址时，
+/// 这条链就是"签发成功但预览白页"，兜底只当开发便利。
+fn request_origin(request : @mb.Request) -> String {
+  let host0 = header_of(request, "X-Forwarded-Host")
+  let host = if host0.is_empty() { header_of(request, "Host") } else { host0 }
+  if host.is_empty() {
+    ""
+  } else {
+    let proto0 = header_of(request, "X-Forwarded-Proto")
+    let proto = if proto0.is_empty() { "http" } else { proto0 }
+    proto + "://" + host
+  }
+}
+
+///|
+/// 直链域名：PUBLIC_BASE_URL 优先，空则退回请求里的 origin
+fn preview_base_of(config_of : (String) -> String, request : @mb.Request) -> String {
+  let cfg = config_of("PUBLIC_BASE_URL")
+  if cfg.is_empty() { request_origin(request) } else { cfg }
+}
+
+///|
+/// 可选文本列取串（无值当空串，拼路径/补后缀都吃空串）
+fn opt_text(v : String?) -> String {
+  match v {
+    Some(s) => s
+    None => ""
+  }
 }

@@ -106,7 +106,9 @@ pub fn[S : @port.TokenStore, P : @port.PermissionProvider] install(
       dao: @repo.FileInfoRepository::make(config),
       storage: @svc.LocalStorage::make(@svc.upload_base_path()),
     }
-    @ctrl.register_fileinfo(ctx, fileinfo_svc, g) catch {
+    // 外部预览（2026-12-05 案卷 §3.2）吃三件系统参数，读链走 holder（env 优先 → sys_config → 空串）：
+    // 控制器不握 holder 类型，和 captcha_flag_of 同一姿势由装配处注入闭包
+    @ctrl.register_fileinfo(ctx, fileinfo_svc, g, fn(code) { holder.get(code, "") }) catch {
       e => abort("sys 模块 fileInfo 路由注册失败: \{e}")
     }
     // lowcode —— 通用下拉 /{module}/{table}/select + /lowCode 动态表网关

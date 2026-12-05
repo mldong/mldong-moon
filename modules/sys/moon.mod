@@ -26,4 +26,5 @@ import {
   "moonbitlang/moonback@0.8.10",
   "mldong/moon-plugin-api@0.1.0",
   "moonbitlang/async@0.22.7",
+  "moonbitstack/mooncrypt@0.4.9",
 }
