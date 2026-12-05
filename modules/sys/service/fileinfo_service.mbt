@@ -1,10 +1,11 @@
 // sys_file_info 服务 —— 业务逻辑唯一收口；零 web/ORM 类型〔cmd/gen 生成，可手改〕
+// ⚠ trait 的 save/update 两个方法已随 /sys/fileInfo/save、/update 入口摘除（2026-12-05）：
+//   它们是那两条直写通道专用，上传链路不经此处（upload_file / initiate_multipart 走
+//   dao.insert，complete/abort 走 dao.update）。DAO 的 insert/update 保留——它们仍被吃。
+// 各方法的 ctx = 请求上下文（审计操作人/后续业务身份传播；controller @web.ctx_of 装配）。
 
 ///|
 pub(open) trait FileInfoService {
-  /// ctx = 请求上下文（审计操作人/后续业务身份传播；controller @web.ctx_of 装配）
-  async fn save(Self, @core.Ctx, @dto.FileInfoSaveReq) -> Int64 raise @core.MldongError
-  async fn update(Self, @core.Ctx, @dto.FileInfoSaveReq) -> Unit raise @core.MldongError
   async fn remove_by_ids(Self, @core.Ctx, Array[Int64]) -> Unit raise @core.MldongError
   async fn find_by_id(Self, @core.Ctx, Int64) -> @entity.FileInfo raise @core.MldongError
   async fn page(Self, @core.Ctx, @dto.FileInfoPageReq) -> (Int, Array[@entity.FileInfo]) raise @core.MldongError
@@ -78,71 +79,6 @@ pub(all) struct FileInfoServiceImpl[R, S] {
 }
 
 ///|
-pub impl[R : @dao.FileInfoDao, S : FileStorage] FileInfoService for FileInfoServiceImpl[R, S] with fn save(self, ctx, req) {
-  let d : @entity.FileInfo = {
-    id: @core.next_id(),
-    url: req.url,
-    size: req.size,
-    size_info: req.size_info,
-    filename: req.filename,
-    original_filename: req.original_filename,
-    base_path: req.base_path,
-    path: req.path,
-    ext: req.ext,
-    content_type: req.content_type,
-    platform: req.platform,
-    th_url: req.th_url,
-    th_filename: req.th_filename,
-    th_size: req.th_size,
-    th_size_info: req.th_size_info,
-    th_content_type: req.th_content_type,
-    object_id: req.object_id,
-    object_type: req.object_type,
-    attr: req.attr,
-    create_time: Some(@core.now_str()),
-    create_user: ctx.user_id,
-    update_time: Some(@core.now_str()),
-    update_user: ctx.user_id,
-  }
-  self.dao.insert(d)
-}
-
-///|
-pub impl[R : @dao.FileInfoDao, S : FileStorage] FileInfoService for FileInfoServiceImpl[R, S] with fn update(self, ctx, req) {
-  match self.dao.find_by_id(req.id) {
-    None => raise @core.MldongError::NotFound("数据不存在: " + req.id.to_string())
-    Some(_) => ()
-  }
-  // 未传的可选字段落 N，BaseDao 构建 SET 时跳过（null 不覆盖语义在 builder 层统一）
-  let d : @entity.FileInfo = {
-    id: req.id,
-    url: req.url,
-    size: req.size,
-    size_info: req.size_info,
-    filename: req.filename,
-    original_filename: req.original_filename,
-    base_path: req.base_path,
-    path: req.path,
-    ext: req.ext,
-    content_type: req.content_type,
-    platform: req.platform,
-    th_url: req.th_url,
-    th_filename: req.th_filename,
-    th_size: req.th_size,
-    th_size_info: req.th_size_info,
-    th_content_type: req.th_content_type,
-    object_id: req.object_id,
-    object_type: req.object_type,
-    attr: req.attr,
-    create_time: None,
-    create_user: None,
-    update_time: Some(@core.now_str()),
-    update_user: ctx.user_id,
-  }
-  self.dao.update(d)
-}
-
-///|
 pub impl[R : @dao.FileInfoDao, S : FileStorage] FileInfoService for FileInfoServiceImpl[R, S] with fn remove_by_ids(self, _ctx, ids) {
   if ids.is_empty() {
     raise @core.MldongError::InvalidInput("ids 不能为空")
@@ -173,9 +109,7 @@ pub impl[R : @dao.FileInfoDao, S : FileStorage] FileInfoService for FileInfoServ
 pub extend FileInfoServiceImpl with FileInfoService::{
   page,
   remove_by_ids,
-  save,
   find_by_id,
-  update,
 }
 
 ///|
