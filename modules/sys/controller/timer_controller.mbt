@@ -1,10 +1,12 @@
-// timer 定时任务面 —— boot2 TimerController 同位（内存态，无表；boot2 TimerCache 同物）。
-// moon 无 cron 调度器与 runner bean，页面数据存进程内存：
-//   save/remove 为 moon 补面（前端 timer.ts 有调用；boot2 未暴露 save/remove）
+// timer 定时任务面 —— boot2 TimerController 同位。
+//
+// 2026-12-12 起**真执行**：cron 解析/下一时刻在 moon-hutool/cron，触发面在 moon-hutool/sched
+//（`timer_runtime.mbt`），本文只做端点 ↔ 表操作的翻译。
+//   save/remove 为 moon 补面（前端 timer.ts 有调用；boot2 未暴露）
 //   stop/start 共用 sys:timer:stop 码（boot2 同）、update {id|name,remark,redisCron}、
-//   detail/page/reset/executeImmediate 同 boot2 语义
-//   state：1=运行 2=停止（boot4 TimerStateEnum 同码）
-// 内存态重启即失——boot2 数据本就源自 runner bean 注册，语义对齐。
+//   detail/page/reset/executeImmediate 同 boot2 语义；state：1=运行 2=停止
+// 仍保留的边界：表在进程内存（重启按装配期注册的作业重建；自定义条目重启即失）；
+// 多实例不选主，详见 timer_runtime.mbt 文件头。
 
 ///|
 priv struct TimerItem {
@@ -73,6 +75,13 @@ pub fn[S : @port.TokenStore, P : @port.PermissionProvider] register_timer(
     }
     let id = @core.next_id().to_string()
     let cron = @core.text_or(body, "cron", "")
+    let redis_cron = if cron.is_empty() {
+      @core.text_or(body, "redisCron", "")
+    } else {
+      cron
+    }
+    // 非法 cron 在写侧就拒（boot2 由 runner 解析时报；moon 无 runner，入口就是这一层）
+    timer_check_cron(redis_cron)
     timer_store.set(
       id,
       TimerItem::{
@@ -80,7 +89,7 @@ pub fn[S : @port.TokenStore, P : @port.PermissionProvider] register_timer(
         timer_name,
         action_class: @core.text_or(body, "actionClass", ""),
         cron,
-        redis_cron: if cron.is_empty() { @core.text_or(body, "redisCron", "") } else { cron },
+        redis_cron,
         state: 2,
         remark: @core.text_or(body, "remark", ""),
       },
@@ -123,10 +132,11 @@ pub fn[S : @port.TokenStore, P : @port.PermissionProvider] register_timer(
     }
     @core.ok_page(page_num, page_size, total, rows)
   })
-  // stop/start 同码 sys:timer:stop（boot2 注解同款）；moon 无调度器，state 翻转即语义
+  // stop/start 同码 sys:timer:stop（boot2 注解同款）；start 不真启用就报错，不半启
   let stop_handler : @mb.Handler = @web.wrap(async fn(request) -> Json raise @core.MldongError {
     match timer_find(@web.json_body(request)) {
       Some(t) => {
+        timer_disable(t.id)
         t.state = 2
         @core.ok_empty()
       }
@@ -136,6 +146,7 @@ pub fn[S : @port.TokenStore, P : @port.PermissionProvider] register_timer(
   let start_handler : @mb.Handler = @web.wrap(async fn(request) -> Json raise @core.MldongError {
     match timer_find(@web.json_body(request)) {
       Some(t) => {
+        timer_enable(t.id, t.action_class, t.redis_cron)
         t.state = 1
         @core.ok_empty()
       }
@@ -152,6 +163,10 @@ pub fn[S : @port.TokenStore, P : @port.PermissionProvider] register_timer(
           t.remark = remark
         }
         if !redis_cron.is_empty() {
+          timer_check_cron(redis_cron)
+          if t.state == 1 {
+            timer_update_cron(t.id, redis_cron)
+          }
           t.redis_cron = redis_cron
         }
         @core.ok_empty()
@@ -166,6 +181,7 @@ pub fn[S : @port.TokenStore, P : @port.PermissionProvider] register_timer(
     let ids = @core.get_text_array(body, "ids")
     if ids.is_empty() {
       for kv in timer_store {
+        timer_disable(kv.1.id)
         kv.1.redis_cron = kv.1.cron
         kv.1.state = 2
       }
@@ -173,6 +189,7 @@ pub fn[S : @port.TokenStore, P : @port.PermissionProvider] register_timer(
       for id in ids {
         match timer_store.get(id) {
           Some(t) => {
+            timer_disable(t.id)
             t.redis_cron = t.cron
             t.state = 2
           }
@@ -182,10 +199,15 @@ pub fn[S : @port.TokenStore, P : @port.PermissionProvider] register_timer(
     }
     @core.ok_empty()
   })
-  // executeImmediate：moon 无 runner 可执行，幂等 ok（boot2 对存在 runner 才真跑）
+  // executeImmediate：真跑一次（任务体未注册就报 NotFound——错配置不能读成跑过了）
   let exec_handler : @mb.Handler = @web.wrap(async fn(request) -> Json raise @core.MldongError {
-    let _ = timer_find(@web.json_body(request))
-    @core.ok_empty()
+    match timer_find(@web.json_body(request)) {
+      Some(t) => {
+        timer_run_now(t.action_class)
+        @core.ok_empty()
+      }
+      None => @core.ok_empty()
+    }
   })
   g.post(ctx, "/sys/timer/save", save_handler)
   g.post(ctx, "/sys/timer/remove", remove_handler)

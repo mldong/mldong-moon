@@ -12,6 +12,8 @@ import {
   "mldong/moon-token-moonback/guard" @mbguard,
   "mldong/moon-token-store/port" @port,
   "mldong/moon-sys/dto" @dto,
+  "mldong/moon-hutool/cron" @cron,
+  "mldong/moon-hutool/sched" @sched,
   "mldong/moon-sys/entity" @entity,
   "mldong/moon-sys/dao" @dao,
   "mldong/moon-sys/repository" @repo,

@@ -148,7 +148,8 @@ pub fn[S : @port.TokenStore, P : @port.PermissionProvider] install(
     }
     // sms 发送面（四端点：sendCode/verifyCode 公开 + sendNotification/batchSendNotification 权限码）
     @ctrl.register_sms(ctx, smslog_svc, smstemplate_svc.dao, g)
-    // timer —— 内存态定时任务面（boot2 TimerCache 同位，无表）
+    // timer —— cron 触发面（moon-hutool/sched）；装配期注册内置作业，调度循环由 main spawn
+    @ctrl.register_builtin_timer_jobs()
     @ctrl.register_timer(ctx, g)
     // sse —— 站内信实时推送面（流式 + 心跳；仅登录无权限码，boot2 同位）
     @ctrl.register_sse(ctx, g)
@@ -202,4 +203,10 @@ pub fn policy() -> @guard.RoutePolicy {
     p = @web.merge_policy(p, f)
   }
   p
+}
+///|
+/// 定时任务调度循环（进程生命周期一条）：装配完成后由 main spawn 一次。
+/// start/stop 端点只动表成员，不启停这条循环（见 controller/timer_runtime.mbt 文件头）。
+pub async fn start_timer_scheduler() -> Unit {
+  @ctrl.timer_scheduler_loop()
 }

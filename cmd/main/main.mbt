@@ -149,5 +149,9 @@ async fn main raise {
   let server = @mb.listen(host=listen_host, port=listen_port)
   println("mldong-moon listening on http://\{listen_host}:\{listen_port}")
   println("端点：POST /sys/login /sys/logout /sys/refreshToken /sys/getCaptchaOpenFlag + /sys/user/*（含 grantRole） /sys/role|dept|post|config|dict|dictItem/*（带鉴权） /dev/schema/*")
-  app.serve(server)
+  // 定时任务调度循环：进程生命周期一条，与 HTTP 服务同生共死（start/stop 端点只动表成员）。
+  @async.with_task_group(group => {
+    let _ = group.spawn_bg(() => @sys.start_timer_scheduler())
+    app.serve(server)
+  })
 }
