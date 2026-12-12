@@ -45,3 +45,13 @@ test "moondb 0.3 text values preserve row readers" {
   assert_eq(row_text(row, "u", "missing"), "missing")
   assert_eq(row_text(row, "a", "missing"), "missing")
 }
+///|
+/// `norm_datetime` 的四种形态：ISO `T`（位置 10）要归一、MySQL 空格形态原样、
+/// 已截断（无小数）原样、短串原样。前两条一起钉住「只有位置 10 的 `T` 才替换」
+/// 这条判据——把 ISO 那一支删掉，第一条会红。
+test "norm_datetime 只归一位置 10 的 ISO T，其余形态原样" {
+  assert_eq(norm_datetime("2026-11-27T01:02:03.123456"), "2026-11-27 01:02:03")
+  assert_eq(norm_datetime("2026-11-27 01:02:03.123456"), "2026-11-27 01:02:03")
+  assert_eq(norm_datetime("2026-11-27 01:02:03"), "2026-11-27 01:02:03")
+  assert_eq(norm_datetime("2026-11-27"), "2026-11-27")
+}

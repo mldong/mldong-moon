@@ -225,8 +225,16 @@ pub fn row_int_d(r : @moondb.Row, col : String, default : Int) -> Int {
 
 ///|
 /// DATETIME 文本归一："yyyy-MM-dd HH:mm:ss[.fff]" → 截 19 位
+///
+/// 两种源形态：MySQL/驱动给的空格形态（绝大多数行），以及 moondb 0.3 的 `Time`
+/// 可能透传的 ISO 形态（`yyyy-MM-ddTHH:mm:ss`）。只给后者做一次替换——先看第 11 个
+/// 字符是不是 `T`，不是就原串往下走，不为每行 DATETIME 付一次 `replace` 的分配。
 fn norm_datetime(s : String) -> String {
-  let normalized = s.replace(old="T", new=" ")
+  let normalized = if s.length() >= 11 && s.get_char(10) is Some('T') {
+    s.replace(old="T", new=" ")
+  } else {
+    s
+  }
   if normalized.length() > 19 {
     normalized[0:19].to_owned()
   } else {
