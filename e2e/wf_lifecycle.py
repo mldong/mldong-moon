@@ -126,7 +126,11 @@ del_ids = [str(x.get('id')) for x in (task_rows + inst_rows) if x.get('id')]
 if del_ids:
     d = post('/sys/message/remove', {'ids': del_ids}, t)
     left, _ = wf_msgs('wf_task')
-    check('W11 探针消息自清', d.get('code') == 0 and not left, left)
+    # 只断“我们删的那几条不在了”：共享库里别人的待办信随时会进来，
+    # “一条都不剩”这个写法会把环境噪声读成回归。
+    gone = set(del_ids)
+    still = [x for x in left if str(x.get('id')) in gone]
+    check('W11 探针消息自清', d.get('code') == 0 and not still, still)
 
 # ---- 非超管授权档（10-07/10-08 两轮前端走查各抓一条，回归闸）----
 # 超管走 is_super_admin 豁免会把整段权限码链短路——前缀写错、放行清单漏一条，
@@ -146,10 +150,42 @@ try:
         r = post('/wf/processInstance/' + act, {}, tw)
         check(tag + ' 零角色账号也拿得到分析页统计（登录即放行）', r.get('code') == 0, r)
     r = post('/wf/processInstance/page', {'pageNum': 1, 'pageSize': 5}, tw)
-    check('W16 零角色账号调默认族端点仍拒（登录≠万能）',
-          r.get('code') == 99990406 and 'wf:processInstance:page' in (r.get('msg') or ''), r)
+    # 账号是不是“无该权限码”由 permCode 现读：种子/历史授权可能已经给 wuhao 授过码，
+    # 写死“必然被拒”会把数据变化读成产品回归（2026-12-12 实测 wuhao 名下 3 个角色）。
+    pc = post('/sys/user/permCode', {}, tw)
+    codes = (pc.get('data') or []) if isinstance(pc.get('data'), list) else []
+    if 'wf:processInstance:page' in codes:
+        print('SKIP W16 wuhao 现读已带 wf:processInstance:page（种子/历史授权），本格不做拒判')
+    else:
+        check('W16 无该权限码账号调默认族端点仍拒（登录≠万能）',
+              r.get('code') == 99990406 and 'wf:processInstance:page' in (r.get('msg') or ''), r)
 except Exception as e:  # 种子账号不在了也要报出来，别静默跳过
     check('W12~W16 非超管档可跑', False, e)
+
+# ---- 参与人名字投影（2026-12-12 修的两处 sys 缺陷回归闸）----
+# user_by_id 曾走 user_detail_of(u, None)：dept/post 名字全空 ⇒ 实例 ext 的
+# u_deptName/u_postName 恒空；根因第二条是 user_table 的 cols 里没有 post_id、
+# 行映射又写死 None。判据不写死名字，先让 /sys/user/page 自证这个账号有没有部门/岗位，
+# 再看实例 ext 有没有跟上来——换种子库也不会假红。
+try:
+    tw2 = post('/sys/login', {'userName': 'wuhao', 'password': '123456'})['data']['token']
+    page = post('/sys/user/page', {'pageNum': 1, 'pageSize': 5, 'keywords': 'wuhao'}, t)
+    prow = (((page.get('data') or {}).get('rows') or [{}]) or [{}])[0]
+    want_dept = prow.get('deptName') or ''
+    want_post = prow.get('postName') or ''
+    r = post('/wf/processInstance/startAndExecute', {'processDefineId': define_id}, tw2)
+    inst2 = (r.get('data') or {}).get('processInstanceId')
+    check('W17 带部门的普通账号发起', r.get('code') == 0 and bool(inst2), r)
+    d = post('/wf/processInstance/detail', {'id': inst2}, tw2)
+    ext = ((d.get('data') or {}).get('ext') or {})
+    check('W18 ext.u_deptName 与用户部门一致（不是空串）',
+          bool(want_dept) and ext.get('u_deptName') == want_dept,
+          (want_dept, ext.get('u_deptName')))
+    if want_post:
+        check('W19 ext.u_postName 与用户岗位一致', ext.get('u_postName') == want_post,
+              (want_post, ext.get('u_postName')))
+except Exception as e:  # 账号不在了也要报出来，别静默跳过
+    check('W17~W19 参与人名字投影可跑', False, e)
 
 print('== wf_lifecycle: OK %d FAIL %d' % (ok, bad))
 raise SystemExit(0 if bad == 0 else 1)
