@@ -31,21 +31,16 @@ fn sys_ctx() -> @core.Ctx {
 }
 
 ///|
-fn user_detail_of(u : @entity.User, r : @entity.UserPageRow?) -> @papi.SysUserDetail {
-  let dept_id = u.dept_id
-  let mut dept_name : String? = None
-  let mut dept_code : String? = None
-  let mut post_name : String? = None
-  let mut post_code : String? = None
-  match r {
-    Some(row) => {
-      dept_name = row.dept_name
-      dept_code = row.dept_code
-      post_name = row.post_name
-      post_code = row.post_code
-    }
-    None => ()
-  }
+/// 名字四件（dept/post）在 `sys_user` 行里只有 id：`page` 那条腿由 SQL join 带出来，
+/// 单条腿（`user_by_id` / `user_list`）没有——所以把「用户行 + 四个名字」收成一个入口，
+/// 两条腿各自决定名字从哪来，出口形状只有一份。
+fn user_detail_with(
+  u : @entity.User,
+  dept_name : String?,
+  dept_code : String?,
+  post_name : String?,
+  post_code : String?,
+) -> @papi.SysUserDetail {
   {
     id: u.id,
     user_name: u.user_name,
@@ -56,13 +51,22 @@ fn user_detail_of(u : @entity.User, r : @entity.UserPageRow?) -> @papi.SysUserDe
     sex: u.sex,
     admin_type: u.admin_type,
     is_locked: u.is_locked,
-    dept_id,
+    dept_id: u.dept_id,
     dept_name,
     dept_code,
     post_id: u.post_id,
     post_name,
     post_code,
     remark: u.remark,
+  }
+}
+
+///|
+fn user_detail_of(u : @entity.User, r : @entity.UserPageRow?) -> @papi.SysUserDetail {
+  match r {
+    Some(row) =>
+      user_detail_with(u, row.dept_name, row.dept_code, row.post_name, row.post_code)
+    None => user_detail_with(u, None, None, None, None)
   }
 }
 
@@ -81,7 +85,38 @@ pub impl @papi.SysQueryApi for SysQueryApiImpl with fn user_by_id(
     e => raise @core.MldongError::Internal("user_by_id: \{@core.MldongError::message(e)}")
   }
   match u_opt {
-    Some(u) => Some(user_detail_of(u, None))
+    Some(u) => {
+      // 名字要另查：`sys_user` 行只存 `dept_id`/`post_id`。这条腿是 jeeflow 插件的
+      // `sys.user_by_id`（引擎取参与人时补 `u_deptName`/`u_postName`），漏了名字
+      // 流程 ext 里就是空串；查不到（部门/岗位已删）按 None 出，与 page 的 left join 同形。
+      let dept : @entity.Dept? = match u.dept_id {
+        Some(did) => (Some(self.dept_svc.find_by_id(ctx, did))) catch { _ => None }
+        None => None
+      }
+      let post : @entity.Post? = match u.post_id {
+        Some(pid) => (Some(self.post_svc.find_by_id(ctx, pid))) catch { _ => None }
+        None => None
+      }
+      let mut dept_name : String? = None
+      let mut dept_code : String? = None
+      match dept {
+        Some(d) => {
+          dept_name = Some(d.name)
+          dept_code = Some(d.code)
+        }
+        None => ()
+      }
+      let mut post_name : String? = None
+      let mut post_code : String? = None
+      match post {
+        Some(p) => {
+          post_name = Some(p.name)
+          post_code = Some(p.code)
+        }
+        None => ()
+      }
+      Some(user_detail_with(u, dept_name, dept_code, post_name, post_code))
+    }
     None => None
   }
 }
