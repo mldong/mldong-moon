@@ -7,7 +7,7 @@ let user_table : TableCodec[@entity.User] = TableCodec::{
   name: "sys_user",
   cols: [
     "id", "user_name", "real_name", "nick_name", "avatar", "mobile_phone", "tel", "email", "sex",
-    "admin_type", "is_locked", "dept_id", "remark", "create_time", "update_time", "is_deleted",
+    "admin_type", "is_locked", "dept_id", "post_id", "remark", "create_time", "update_time", "is_deleted",
     "password", "salt",
   ],
   insert_cols: [
@@ -92,7 +92,7 @@ fn row_user(r : @moondb.Row) -> @entity.User {
     sex: row_opt_int(r, "sex"),
     is_locked: row_opt_int(r, "is_locked"),
     dept_id: row_opt_i64(r, "dept_id"),
-    post_id: None,
+    post_id: row_opt_i64(r, "post_id"),
     remark: row_opt_text(r, "remark"),
     create_time: row_opt_datetime(r, "create_time"),
     create_user: None,
