@@ -17,9 +17,9 @@ description = "mldong-moon 系统管理模块（sys）：user 增删改查骨架
 import {
   "mldong/moon-core@0.1.0",
   "mldong/moon-core-web@0.1.0",
-  "mldong/moon-token@0.1.24",
-  "mldong/moon-token-moonback@0.1.24",
-  "mldong/moon-token-store@0.1.24",
+  "mldong/moon-token@0.1.26",
+  "mldong/moon-token-moonback@0.1.26",
+  "mldong/moon-token-store@0.1.26",
   "Betterlol/moon_zod@0.10.0",
   "moonbitstack/moondb@0.3.2",
   "moonbitstack/moonmysql@0.8.2",

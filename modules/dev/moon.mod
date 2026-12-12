@@ -17,9 +17,9 @@ description = "mldong-moon 开发工具模块（dev）：库元数据（gen 代�
 import {
   "mldong/moon-core@0.1.0",
   "mldong/moon-core-web@0.1.0",
-  "mldong/moon-token@0.1.24",
-  "mldong/moon-token-moonback@0.1.24",
-  "mldong/moon-token-store@0.1.24",
+  "mldong/moon-token@0.1.26",
+  "mldong/moon-token-moonback@0.1.26",
+  "mldong/moon-token-store@0.1.26",
   "moonbitstack/moondb@0.3.2",
   "moonbitstack/moonmysql@0.8.2",
   "moonbitlang/moonback@0.8.10",
