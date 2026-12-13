@@ -4,6 +4,8 @@ import {
   "mldong/moon-core" @core,
   "mldong/moon-plugin-api" @api,
   "mldong/moon-sys/repository" @repo,
+  "mldong/moon-sys/controller" @sysctl,
+  "mldong/moon-hutool/sched" @sched,
   "moonbitlang/async" @async,
   "moonbitstack/moondb" @moondb,
 }

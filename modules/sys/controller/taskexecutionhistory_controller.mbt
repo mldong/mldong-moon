@@ -64,8 +64,10 @@ pub fn[S : @port.TokenStore, P : @port.PermissionProvider, T : @svc.TaskExecutio
   g.post(ctx, "/sys/taskExecutionHistory/update", update_handler)
   g.post(ctx, "/sys/taskExecutionHistory/detail", detail_handler)
   g.post(ctx, "/sys/taskExecutionHistory/page", page_handler)
-  // 恢复任务（boot2 TaskExecutionProvider.restoreTaskFromHistory 同语义）：历史行
-  // 复制为新队列行（task_state=0 未开始、errorCount=0、variable 兜底 "{}"），历史行保留
+  // 恢复任务（UC-0514 条款 2）：历史行复制为新队列行（task_state=0、errorCount=0、
+  // variable 兜底 "{}"），历史行保留；**同份工作（taskName+springBeanName+bizId）已在
+  // 队列 ⇒ 复用既有 id**，两次调用只 1 行；同一份工作正在被恢复时并发同抢 ⇒ 99999999。
+  let restore_inflight : Map[String, Bool] = Map([])
   let restore_handler : @mb.Handler = @web.wrap(async fn(request) -> Json raise @core.MldongError {
     let ctx = @web.ctx_of(request)
     let body = @web.json_body(request)
@@ -74,7 +76,25 @@ pub fn[S : @port.TokenStore, P : @port.PermissionProvider, T : @svc.TaskExecutio
       @core.fail(99999999, "id不能为空")
     } else {
       let h = svc.find_by_id(ctx, id)
-      let new_allow = @core.get_int(body, "newAllowMaxErrorCount")
+      let biz_key = h.biz_id.to_string()
+      let key = "\{h.task_name}|\{h.spring_bean_name}|\{biz_key}"
+      if restore_inflight.get(key) is Some(_) {
+        @core.fail(99999999, "正在被恢复")
+      } else {
+        restore_inflight.set(key, true)
+        // 任何 raise 路径都摘掉在途标记（不让一次失败把这份工作永久锁死）
+        errdefer restore_inflight.remove(key)
+        // 已在队列 ⇒ 直接复用（同一份工作不生成第二行）
+        let w = @core.where_()
+          .eq("task_name", @core.SqlValue::S(h.task_name))
+          .eq("spring_bean_name", @core.SqlValue::S(h.spring_bean_name))
+          .eq("biz_id", @core.SqlValue::L(h.biz_id))
+        let (_, existing) = queue_dao.page(w, 1, 1)
+        if existing.length() > 0 {
+          restore_inflight.remove(key)
+          @core.ok_data(Json::string(existing[0].id.to_string()))
+        } else {
+          let new_allow = @core.get_int(body, "newAllowMaxErrorCount")
           let q : @entity.TaskExecutionQueue = {
             id: @core.next_id(),
             task_name: h.task_name,
@@ -94,8 +114,11 @@ pub fn[S : @port.TokenStore, P : @port.PermissionProvider, T : @svc.TaskExecutio
             update_time: Some(@core.now_str()),
             update_user: None,
           }
-      let _ = queue_dao.insert(q)
-      @core.ok_empty()
+          let new_id = queue_dao.insert(q)
+          restore_inflight.remove(key)
+          @core.ok_data(Json::string(new_id.to_string()))
+        }
+      }
     }
   })
   g.post(ctx, "/sys/taskExecutionHistory/restore", restore_handler)

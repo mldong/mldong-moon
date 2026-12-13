@@ -18,4 +18,5 @@ import {
   "moonbitlang/moonback" @mb,
   "moonbitstack/moondb" @moondb,
   "moonbitstack/moonmysql/client" @client,
+  "moonbitlang/core/env" @env,
 }

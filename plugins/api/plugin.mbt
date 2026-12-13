@@ -6,7 +6,8 @@
 /// 契约号：descriptor.spec_version 与装载器要求不一致 ⇒ 装载期拒绝启动；破坏性契约变更时 +1。
 /// 住在本包而不是装载器包：插件包与装载器包都只依赖本包 ⇒ 定义单点（此前插件侧硬编码同一个数、
 /// 装载器侧再写一份，是双写漂移）。
-pub const SPEC_VERSION : Int = 5 // 4→5：RouteDecl 增 perm_or——工作流族 13 栈的 OR 语义须由声明方带（moon 侧 10-08 补齐引擎 DefaultActionPermissionProvider 同位映射）
+pub const SPEC_VERSION : Int = 6 // 5→6：PluginContext 增 timers 定时作业注册面（E14 到期提醒在插件侧的落点）
+// 4→5：RouteDecl 增 perm_or——工作流族 13 栈的 OR 语义须由声明方带（moon 侧 10-08 补齐引擎 DefaultActionPermissionProvider 同位映射）
 // 3→4：PluginContext 增 messages 站内信投递面（issues/146 缺口三）
 // 2→3：PluginContext 增 dicts 自定义字典贡献面（UC-0432，10-07 集成轮）
 // 1→2：PluginContext 增 sys_query 框架查询面字段（10-07）
@@ -286,6 +287,7 @@ pub(all) struct PluginContext {
   dev_query : &DevQueryApi // dev 业务表动态读面（jeeflow persist 的 bizData 回显与表元数据来源）
   dicts : &PluginDictApi // 自定义字典贡献面（UC-0432 注册中心契约；spec 2→3 那轮随 sys_query 同族加）
   messages : &PluginMessageApi // 站内信投递面（spec 3→4；引擎事件监听器在插件侧发通知的唯一出口）
+  timers : &PluginTimerApi // 定时作业注册面（spec 5→6；作业表归 /sys/timer 管理，触发归 sys 调度循环）
 }
 
 ///|
@@ -310,6 +312,34 @@ pub(all) struct SysMessageInput {
 /// afterCommit 后发站内信）在 moon 上就一直没有落点，缺的正是这一格。
 pub(open) trait PluginMessageApi {
   async fn send(self : Self, input : SysMessageInput) -> Unit raise @core.MldongError
+}
+
+///|
+/// 定时作业体（插件侧形状）。与 `mldong/moon-hutool/sched` 的 `Task` 同语义，但**不把 hutool
+/// 依赖带进契约包**：装载器侧一支适配器把它包成调度器认得的任务体（对位 boot4 的
+/// `TimerTaskRunner` 接口，差异只在命名）。
+/// 硬规矩（与 sched 一致）：作业体必须自己吞掉可恢复失败并留日志——调度循环不因单次失败停摆；
+/// 一次执行里的异常不得让表里其它任务失联。
+pub(open) trait PluginTimerJob {
+  async fn run(self : Self) -> Unit
+}
+
+///|
+/// 定时作业注册面（spec 5→6）。
+/// - `action_class` 是 `/sys/timer` 管理面的 `actionClass`，也是触发键；与框架内置作业同表，
+///   同名重复注册以最后一次为准（装配期一行一处；插件装载顺序＝注册表顺序）。
+/// - `default_cron` 是代码声明的默认表达式（`reset` 回到它）；`enabled=true` 则装配期就进调度表
+///   （对位 boot 的「默认启用的 runner bean 启动即跑」），false 则只在表里不启用。
+/// - 只有声明在此处的作业能被 `timer/save` 绑定（管理面拒绝任意类名/脚本），
+///   与 boot2「save 必须绑已注册 runner」同一条约束。
+pub(open) trait PluginTimerApi {
+  fn register_job(
+    self : Self,
+    action_class : String,
+    job : &PluginTimerJob,
+    default_cron : String,
+    enabled : Bool,
+  ) -> Unit
 }
 
 ///|

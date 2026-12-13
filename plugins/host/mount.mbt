@@ -12,8 +12,18 @@ pub async fn plugin_context(
   dev_query : &@api.DevQueryApi,
   dicts : &@api.PluginDictApi,
   messages : &@api.PluginMessageApi,
+  timers : &@api.PluginTimerApi,
 ) -> @api.PluginContext raise @core.MldongError {
   let conn = @repo.open_conn(config)
   let db : &@api.PluginDb = plugin_db_of(conn, d.name, d.tables)
-  { ctx: @core.Ctx::system(), db, routes, sys_query, dev_query, dicts, messages }
+  {
+    ctx: @core.Ctx::system(),
+    db,
+    routes,
+    sys_query,
+    dev_query,
+    dicts,
+    messages,
+    timers,
+  }
 }

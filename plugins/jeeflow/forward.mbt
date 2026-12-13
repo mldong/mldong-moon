@@ -508,6 +508,20 @@ pub impl @api.Plugin for JeeflowPlugin with fn initialize(
   // 未知 action 兜底位：必须排在全部 action 静态位**之后**注册（moonback Trie 先静态前缀后通配，
   // 顺序反了通配位会抢走真实 action 的命中）
   ctx.routes.route("POST", "/wf/*rest", wf_unknown_handler())
+  // ⑧ 定时作业：wf.timeout 到期提醒（E14）—— 表属引擎（wf_*），调度归 sys，
+  //    本插件只供作业体；默认启用（每分钟扫一轮），自动同意由 env 开关控制（默认关）。
+  ctx.timers.register_job(
+    WF_TIMEOUT_ACTION,
+    WfTimeoutJob::{
+      repo,
+      ctx: ectx6,
+      messages: ctx.messages,
+      auto_approve: wf_timeout_auto_approve(),
+      notified: Map([]),
+    },
+    WF_TIMEOUT_CRON,
+    true,
+  )
   println(
     "[jeeflow] 路由注册完成：\{jeeflow_actions.length()} 条 POST /wf/{action} + 1 条未知 action 兜底",
   )

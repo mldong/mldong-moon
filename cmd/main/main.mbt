@@ -115,6 +115,7 @@ async fn main raise {
         dev_query,
         dict_sink,
         msg_api,
+        @host.timer_sink(),
       ) catch {
         e => abort("插件 \{d.name} 装载失败: \{@core.MldongError::message(e)}")
       }
