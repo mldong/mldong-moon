@@ -257,7 +257,7 @@ pub impl @api.Plugin for JeeflowPlugin with fn initialize(
   // 不再是内存全表过滤
   let ectx5 = ectx4.with_user_search_provider({
     page: async fn(query : @model.PageQuery) raise @jerr.JeeflowError {
-      let kw = s_or(query.operator(), "")
+      let kw = s_or(query.keywords(), "")
       try {
         let p = sys.user_page({
           page: query.page_num().to_int(),
