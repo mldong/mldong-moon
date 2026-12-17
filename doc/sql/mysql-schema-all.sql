@@ -40,7 +40,7 @@ CREATE TABLE `sys_config`  (
   `name` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT '配置名称',
   `code` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT '唯一编码',
   `group_code` varchar(64) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL COMMENT '分组编码',
-  `content` varchar(1000) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL DEFAULT NULL COMMENT '配置内容',
+  `content` text CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL COMMENT '配置内容',
   `is_sys` tinyint(1) NULL DEFAULT 0 COMMENT '是否系统',
   `enabled` tinyint(1) NULL DEFAULT 1 COMMENT '是否启用',
   `remark` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NULL DEFAULT NULL COMMENT '备注',
@@ -57,6 +57,8 @@ CREATE TABLE `sys_config`  (
 -- ----------------------------
 -- Records of sys_config
 -- ----------------------------
+INSERT INTO `sys_config` VALUES (2099000000000000101, '单点登录开关', 'SSO_ENABLED', 'default', 'false', 1, 1, '单点登录总开关（true/false）', '2026-12-16 00:00:00.000', 1, '2026-12-16 00:00:00.000', 1, 0);
+INSERT INTO `sys_config` VALUES (2099000000000000102, '单点登录配置', 'SSO_CONFIG', 'default', '{"systemCode":"","ticketTtlSeconds":60,"trustedSystems":[]}', 1, 1, '单点登录配置 JSON，密钥走环境变量', '2026-12-16 00:00:00.000', 1, '2026-12-16 00:00:00.000', 1, 0);
 
 -- ----------------------------
 -- Table structure for sys_dept

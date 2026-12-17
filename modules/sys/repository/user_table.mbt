@@ -22,6 +22,7 @@ let user_table : TableCodec[@entity.User] = TableCodec::{
     { name: "admin_type", get: fn(u) { opt_i(u.admin_type) } },
     { name: "is_locked", get: fn(u) { opt_i(u.is_locked) } },
     { name: "dept_id", get: fn(u) { opt_l(u.dept_id) } },
+    { name: "post_id", get: fn(u) { opt_l(u.post_id) } },
     { name: "remark", get: fn(u) { opt_s(u.remark) } },
     { name: "create_time", get: fn(u) { S(match u.create_time { Some(s) => s; None => @core.now_str() }) } },
     { name: "update_time", get: fn(u) { S(match u.update_time { Some(s) => s; None => @core.now_str() }) } },

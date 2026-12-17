@@ -5,4 +5,7 @@ import {
   "moonbitlang/core/encoding/utf8" @utf8,
   "moonbitlang/core/random" @random,
   "moonbitstack/mooncrypt/hash/md5" @md5,
+  "moonbitstack/mooncrypt/hash/sha2" @sha2,
+  "moonbitstack/mooncrypt/mac/hmac" @hmac,
+  "moonbitstack/mooncrypt/spec" @spec,
 }

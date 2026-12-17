@@ -69,6 +69,20 @@ moon check
 BASE=http://127.0.0.1:18680 bash e2e/run.sh
 ```
 
+## 单点登录（SSO）
+
+跨系统一次性票据单点登录，语义与 Java/Python/PHP 等栈一致：
+
+- 签发：`POST /sys/sso/ticket`（需登录，免权限码），入参 `{target, redirect}`，返回 `{ticket, url}`；
+- 兑换：`POST /sys/sso/exchange`（公开端点，免登录），入参 `{ticket}`，返回 `{userId, token, refreshToken}`；
+- 票据：HS256 JWT，`iss` 签发方、`aud` 接收方、`sub`/`subType`（`userName`/`mobilePhone`）、`jti`、`iat`/`exp`；接收方用 Redis `SET NX EX` 消费 `sso:ticket:{iss}:{jti}` 防重放；
+- 配置：`SSO_ENABLED`（`true`/`false`）、`SSO_CONFIG`（JSON，顶层 `systemCode`、`ticketTtlSeconds` 默认 60 上限 600、`trustedSystems[]` 含 `code`/`entryUrl`/`identityField`/`autoCreate`/`defaultRoleIds`/`defaultDeptId`/`defaultPostId`），环境变量优先于 `sys_config`；
+- 验签密钥只走环境变量：按对端编码 `SSO_VERIFY_KEY_{对端大写字母数字转下划线}`，缺失回落全局 `SSO_VERIFY_KEY`；
+- `redirect` 仅允许站内相对路径（禁止外链、`//`、反斜杠、CR/LF、`/auth/sso`、`/auth/callback`）；
+- 自动建号（`autoCreate=true`）：校验 `mobilePhone` claim 与默认部门/角色/可选岗位存在，随机口令创建普通用户并授权默认角色，Redis 锁防并发重复建号；
+- 错误码：`10041012`~`10041022`（未启用 / 配置无效 / 目标无效 / 票据无效 / 已过期 / 已使用 / 用户不存在 / 自动建号失败 / 用户锁定 / 跳转地址无效 / 验签密钥未配置）；
+- 升级 SQL：`doc/sql/upgrade/add_sso_config.sql`（`sys_config.content` 扩为 `text` + 预置默认配置行，幂等）。
+
 ## 目录结构
 
 ```

@@ -51,6 +51,18 @@ pub fn[S : @port.TokenStore, P : @port.PermissionProvider] install(
     @ctrl.register_post(ctx, post_svc, g) catch {
       e => abort("sys 模块 post 路由注册失败: \{e}")
     }
+    // 跨系统单点登录（SSO）：取票/兑换（配置读链走 holder：env 优先 → sys_config）
+    let sso_svc = @svc.SsoServiceImpl::{
+      user_dao,
+      dept_dao,
+      role_dao,
+      post_dao,
+      enabled_of: fn() { holder.get_bool("SSO_ENABLED", false) },
+      config_of: fn() { holder.get("SSO_CONFIG", "") },
+    }
+    @ctrl.register_sso(ctx, sso_svc, g, auth) catch {
+      e => abort("sys 模块 sso 路由注册失败: \{e}")
+    }
     // config —— cmd/gen 生成 + public/holder 二次开发（直接改生成物，扩展内容在文件内标注）
     let config_svc = @svc.ConfigServiceImpl::{ dao: config_dao, holder: Some(holder) }
     @ctrl.register_config(ctx, config_svc, g, async fn() raise @core.MldongError { config_dao.list_public() }) catch {
@@ -197,6 +209,7 @@ pub fn policy() -> @guard.RoutePolicy {
     @ctrl.taskexecutionqueue_policy(),
     @ctrl.taskexecutionhistory_policy(),
     @ctrl.timer_policy(),
+    @ctrl.sso_policy(),
   ]
   let mut p = @guard.RoutePolicy::new()
   for f in fragments {

@@ -10,6 +10,10 @@ pub(open) trait UserDao {
   async fn find_by_id(Self, Int64) -> @entity.User? raise @core.MldongError
   /// 用户名查重（未删除范围内）
   async fn find_by_user_name(Self, String) -> @entity.User? raise @core.MldongError
+  /// 手机号查单（SSO mobilePhone 身份映射/查重用；未删除范围内）
+  async fn find_by_mobile_phone(Self, String) -> @entity.User? raise @core.MldongError
+  /// SSO 自动建号：sys_user 行 + sys_user_role 关联行同一事务写入
+  async fn insert_with_roles(Self, @entity.User, Array[Int64]) -> Unit raise @core.MldongError
   /// 关联分页（user + dept/post 名称）：Wrapper 由 service 组装（业务说了算），返回 (总数, 当页行)
   async fn page(Self, @core.Wrapper, Int, Int) -> (Int, Array[@entity.UserPageRow]) raise @core.MldongError
   /// 批量按 id 查（在线列表 join 用户名/超管位用）
