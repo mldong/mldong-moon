@@ -23,3 +23,17 @@ test "parse_order_by camel 列名 snake 化 + 缺省正序" {
   assert_eq(orders[0].0, "create_time")
   assert_eq(orders[0].1, false)
 }
+
+///|
+/// searchKeys camelCase → snake_case（框架前端/契约 runner 传 camel 列名；UC-0115 实测）
+test "parse_keywords_with_raw：searchKeys camel→snake + 回落" {
+  let (kw, keys) = parse_keywords_with_raw("mtest", "userName,realName", default_search_keys=["t.real_name"])
+  assert_eq(kw, "mtest")
+  assert_eq(keys, ["user_name", "real_name"])
+  let (_, snake) = parse_keywords_with_raw("mtest", "user_name", default_search_keys=["t.real_name"])
+  assert_eq(snake, ["user_name"])
+  let (_, fallback) = parse_keywords_with_raw("mtest", "", default_search_keys=["t.real_name"])
+  assert_eq(fallback, ["t.real_name"])
+  let (_, empty) = parse_keywords_with_raw("", "userName")
+  assert_eq(empty, [])
+}

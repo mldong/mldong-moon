@@ -168,8 +168,10 @@ except Exception as e:  # 种子账号不在了也要报出来，别静默跳过
 # 行映射又写死 None。判据不写死名字，先让 /sys/user/page 自证这个账号有没有部门/岗位，
 # 再看实例 ext 有没有跟上来——换种子库也不会假红。
 try:
-    tw2 = post('/sys/login', {'userName': 'wuhao', 'password': '123456'})['data']['token']
-    page = post('/sys/user/page', {'pageNum': 1, 'pageSize': 5, 'keywords': 'wuhao'}, t)
+    # 用 u0010（种子 role「manage」，现读含 wf:processInstance:startAndExecute）做“带部门的普通
+    # 账号发起”格：wuhao 在全新种子库零角色、无发起码（老 dev 库漂移出 3 个角色才误绿过，见 W16 注）
+    tw2 = post('/sys/login', {'userName': 'u0010', 'password': '123456'})['data']['token']
+    page = post('/sys/user/page', {'pageNum': 1, 'pageSize': 5, 'keywords': 'u0010'}, t)
     prow = (((page.get('data') or {}).get('rows') or [{}]) or [{}])[0]
     want_dept = prow.get('deptName') or ''
     want_post = prow.get('postName') or ''

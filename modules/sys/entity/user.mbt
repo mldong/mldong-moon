@@ -9,6 +9,9 @@ pub(all) struct User {
   mut avatar : String?
   mut password : String?
   mut salt : String?
+  mut pwd_update_time : String?
+  mut pwd_error_count : Int?
+  mut pwd_lock_time : String?
   mut mobile_phone : String?
   mut tel : String?
   mut email : String?
@@ -45,4 +48,8 @@ pub(all) struct UserAuth {
   /// 密文与盐（登录密文校验用；超管/锁定判定不碰）
   password : String?
   salt : String?
+  /// 口令安全三列（登录临时锁定/口令状态计算用；默认密码强制改密按实时盐比对）
+  pwd_update_time : String?
+  pwd_error_count : Int?
+  pwd_lock_time : String?
 }

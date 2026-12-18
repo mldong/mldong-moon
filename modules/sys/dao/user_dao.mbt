@@ -20,8 +20,16 @@ pub(open) trait UserDao {
   async fn find_by_ids(Self, Array[Int64]) -> Array[@entity.User] raise @core.MldongError
   /// 锁定/解锁（is_locked 1/0，逻辑删范围外不碰）
   async fn set_locked(Self, Array[Int64], Int) -> Unit raise @core.MldongError
-  /// 改密（service 算好散列+盐传入；updatePwd/resetPassword 共用）
-  async fn update_password(Self, Int64, String, String) -> Unit raise @core.MldongError
+  /// 改密（service 算好散列+盐传入；updatePwd/resetPassword 共用）：
+  /// 写 password/salt/update_time + 口令安全三列——pwd_update_time 传 Some(now)=改密、None=重置
+  /// （resetPwd 置空下次登录走强制改密）；pwd_error_count=0、pwd_lock_time=NULL 恒清。
+  async fn update_password(Self, Int64, String, String, String?) -> Unit raise @core.MldongError
+  /// 登录失败计数原子自增（pwd_error_count = COALESCE(pwd_error_count,0)+1），返回新值
+  async fn bump_pwd_fail(Self, Int64) -> Int raise @core.MldongError
+  /// 达阈值写临时锁定：pwd_lock_time=截止时间、pwd_error_count=0
+  async fn apply_pwd_lock(Self, Int64, String) -> Unit raise @core.MldongError
+  /// 清零失败计数与临时锁定（登录成功/到期自动解锁/unLocked 共用；显式 NULL）
+  async fn clear_pwd_fail(Self, Int64) -> Unit raise @core.MldongError
   /// 下拉选项（userName/realName LIKE，上限 50，按创建时间倒序）
   async fn select_options(Self, String) -> Array[@entity.User] raise @core.MldongError
   /// 全量轻量用户（部门用户树用；未删除范围）

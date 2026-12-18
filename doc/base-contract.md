@@ -97,3 +97,15 @@ python scripts/contract-tests/contract_runner.py \
 - **定时任务**：moon 无 cron 调度器/runner bean——/sys/timer/* 为进程内存态（boot2 TimerCache 同物），executeImmediate 幂等空响应；save/remove 为 moon 补面（vben5 timer.ts 有调、boot2 未暴露）。
 - **vis_log 写入**：boot2 切面在登录/登出写 vis_log 行——moon 本轮仅管理面 CRUD5（runner/vben5 均不消费该写入），后续补切面等价物。
 - **moonback Trie 路由坑（实现留档）**：put_route 注册模式串时先 search 后 insert——同形静态路由重复注册、或先挂 `/:module/:table/*` 再挂 `/lowCode/:tableName/*` 都会 RouteConflict；必须**先挂带静态前缀的、后挂通配**，且 `/sys/user/select` 专属语义由 user_controller 自带端点承载。
+- **口令安全（密码策略，2026-12-18 落地，默认关闭）**：统一契约（UC-0115）逐条落地，栈间差异照录：
+  ① 登录失败码保持 moon 既有 99990401（错密/不存在/手工锁定同话术防枚举），不对齐契约其它栈的
+     10000001/10041003；契约 runner 以 `--login-fail-code 99990401` 兼容（缺省 10000001 不动其它栈）；
+  ② `updatePwd` 旧密码错误保持 moon 既有 99990004（"旧密码不正确"），不对齐其它栈 10000002；
+     新旧相同新引入 10000004（文案对齐 Java canonical）；关闭态保留 moon 既有 6 位最小长度闸
+     （99990001），开启后由 `minLength`/`strengthEnabled` 接管；
+  ③ 强制改密拦截为 **App 级 moonback 中间件**（`modules/sys/controller/pwd_guard.mbt`，main 注册一处）：
+     moon-token Guard 无拦截器钩子（principal_key 私有、authorize 一次完成鉴权+权限），逐路由包装
+     g.post 注册面 ~130 处且会二次鉴权；中间件先于路由匹配 ⇒ 404/未匹配路径也拦（"已登录态强制改密"
+     语义的外延，记档）；豁免面判定复用总 policy（与免登录白名单两套分离），超管豁免靠登录时不置标记
+     保证；关闭态零开销、开启态每请求多一次会话读（Redis GET）；
+  ④ `pwd_lock_time`/`pwd_update_time` 的显式 NULL 走 repository 原生 SQL（build_update 对 N 跳过）。

@@ -17,7 +17,7 @@ pub impl @dao.RbacDao for RbacRepository with fn find_user_auth_by_name(self, us
   let conn = open_conn(self.config)
   let rows = q(
     conn,
-    "SELECT id, user_name, admin_type, is_locked, password, salt FROM sys_user WHERE user_name = ? AND is_deleted = 0 LIMIT 1",
+    "SELECT id, user_name, admin_type, is_locked, password, salt, pwd_update_time, pwd_error_count, pwd_lock_time FROM sys_user WHERE user_name = ? AND is_deleted = 0 LIMIT 1",
     [@moondb.Text(user_name)],
   )
   conn.close()
@@ -33,7 +33,7 @@ pub impl @dao.RbacDao for RbacRepository with fn find_user_auth_by_id(self, id) 
   let conn = open_conn(self.config)
   let rows = q(
     conn,
-    "SELECT id, user_name, admin_type, is_locked, password, salt FROM sys_user WHERE id = ? AND is_deleted = 0 LIMIT 1",
+    "SELECT id, user_name, admin_type, is_locked, password, salt, pwd_update_time, pwd_error_count, pwd_lock_time FROM sys_user WHERE id = ? AND is_deleted = 0 LIMIT 1",
     [@moondb.Int64(id)],
   )
   conn.close()
@@ -176,6 +176,9 @@ fn user_auth_of(r : @moondb.Row) -> @entity.UserAuth {
     is_locked: row_opt_int(r, "is_locked"),
     password: row_opt_text(r, "password"),
     salt: row_opt_text(r, "salt"),
+    pwd_update_time: row_opt_datetime(r, "pwd_update_time"),
+    pwd_error_count: row_opt_int(r, "pwd_error_count"),
+    pwd_lock_time: row_opt_datetime(r, "pwd_lock_time"),
   }
 }
 

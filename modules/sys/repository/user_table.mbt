@@ -8,7 +8,7 @@ let user_table : TableCodec[@entity.User] = TableCodec::{
   cols: [
     "id", "user_name", "real_name", "nick_name", "avatar", "mobile_phone", "tel", "email", "sex",
     "admin_type", "is_locked", "dept_id", "post_id", "remark", "create_time", "update_time", "is_deleted",
-    "password", "salt",
+    "password", "salt", "pwd_update_time", "pwd_error_count", "pwd_lock_time",
   ],
   insert_cols: [
     { name: "id", get: fn(u) { L(u.id) } },
@@ -30,6 +30,8 @@ let user_table : TableCodec[@entity.User] = TableCodec::{
     { name: "update_user", get: fn(u) { opt_l(u.update_user) } },
     { name: "password", get: fn(u) { opt_s(u.password) } },
     { name: "salt", get: fn(u) { opt_s(u.salt) } },
+    { name: "pwd_update_time", get: fn(u) { opt_s(u.pwd_update_time) } },
+    { name: "pwd_error_count", get: fn(u) { opt_i(u.pwd_error_count) } },
   ],
   update_cols: [
     { name: "user_name", get: fn(u) { S(u.user_name) } },
@@ -86,6 +88,9 @@ fn row_user(r : @moondb.Row) -> @entity.User {
     avatar: row_opt_text(r, "avatar"),
     password: row_opt_text(r, "password"),
     salt: row_opt_text(r, "salt"),
+    pwd_update_time: row_opt_datetime(r, "pwd_update_time"),
+    pwd_error_count: row_opt_int(r, "pwd_error_count"),
+    pwd_lock_time: row_opt_datetime(r, "pwd_lock_time"),
     mobile_phone: row_opt_text(r, "mobile_phone"),
     tel: row_opt_text(r, "tel"),
     email: row_opt_text(r, "email"),

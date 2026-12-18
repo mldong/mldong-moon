@@ -332,7 +332,9 @@ pub fn parse_keywords_with_raw(
   let keys : Array[String] = []
   if !search_keys.is_empty() {
     for seg in search_keys.split(",") {
-      let col = seg.to_owned()
+      // camel→snake（goframe CaseSnake 同款；框架前端 searchKeys 传的是 camelCase 列名，
+      // orderBy 早已同款转换，这里对齐——runner UC-0115 实测 userName,realName）
+      let col = to_underscore(seg.trim(chars=" 	").to_owned())
       if !col.is_empty() && is_field_safe(col) {
         keys.push(col)
       }

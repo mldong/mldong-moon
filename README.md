@@ -83,6 +83,43 @@ BASE=http://127.0.0.1:18680 bash e2e/run.sh
 - 错误码：`10041012`~`10041022`（未启用 / 配置无效 / 目标无效 / 票据无效 / 已过期 / 已使用 / 用户不存在 / 自动建号失败 / 用户锁定 / 跳转地址无效 / 验签密钥未配置）；
 - 升级 SQL：`doc/sql/upgrade/add_sso_config.sql`（`sys_config.content` 扩为 `text` + 预置默认配置行，幂等）。
 
+## 口令安全（密码策略，默认关闭）
+
+对齐 13 栈统一契约（hub `docs/2026-12-17-mldong-password-policy-plan.md` §5）的口令生命周期能力，
+**默认关闭**（`PWD_ENABLED` 种子 `false`），关闭时全部策略旁路、行为与现行一致：
+
+- 配置：`PWD_ENABLED`（布尔字符串，默认 `false`）+ `PWD_CONFIG`（JSON 对象，13 字段：
+  `strengthEnabled`/`minLength`/`requiredClasses`/`maxRepeat`/`forbidUsername`/`maxAgeDays`/
+  `warnDays`/`historyCount`/`failLimit`/`lockMinutes`/`loginPwdEnabled`/
+  `loginPwdExemptAccounts`/`loginPwdExemptRoles`），环境变量优先于 `sys_config`，保存即热更新；
+  `PWD_CONFIG` 缺失/非法 JSON/非对象按未启用处理并记 warn（不阻断登录）；
+- 登录（仅密码分支）：密码登录开关（`loginPwdEnabled=false` 时仅超管/豁免账号/豁免角色可登，
+  否则 `10041028`）→ 手工锁定（既有）→ 失败临时锁定（`pwd_lock_time` 未到期 `10041027` 附剩余分钟、
+  到期自动解锁）→ 失败计数原子自增/达 `failLimit` 锁定（非超管）→ 成功清零 → 口令状态计算
+  （默认密码优先 → `mustChangePwd`；`pwd_update_time` 自然日差判 `pwdExpired`/`warnExpire`；
+  超管/非密码登录恒 `false/false/null`）；
+- 强制改密拦截：已登录、非超管且带 `mustChangePwd`/`pwdExpired` 会话标记时，仅放行 7 条白名单
+  （`/sys/user/updatePwd`、`/sys/logout`、`/sys/user/info`、`/sys/user/permCode`、
+  `/sys/user/updateInfo`、`/sys/user/updateAvatar`、`/sys/getSm2PublicKey`），其余回
+  `10041023`（优先）/`10041024`。**moon 特有落点**：moon-token Guard 无拦截器钩子，
+  实现为 App 级 moonback 中间件（`cmd/main` 注册一处，见 `modules/sys/controller/pwd_guard.mbt`），
+  豁免面判定复用总 policy，与免登录白名单两套分离；关闭态零开销；
+- 修改密码 `/sys/user/updatePwd`：新旧相同 `10000004` → 旧密校验（moon 既有码 `99990004`，
+  记账差异）→ 强度 `10041025`（带明细，全员含超管）→ 新密码不得为系统默认密码 `10041025`
+  （不受 `strengthEnabled` 控制）→ 历史比对 `10041026`（当前密码 + 最近 `historyCount` 条，
+  各自盐；`historyCount=0` 不查不写）→ 新盐轮换（新盐哈希 + 新盐同时落库）→ 写
+  `pwd_update_time`/清零计数/置空锁定 → 旧密文+旧盐入 `sys_user_pwd_history` 并按 `id desc`
+  裁剪 → 清会话口令标记（不踢下线）；
+- 管理动作：`resetPwd`（超管跳过）重置默认密码并置空 `pwd_update_time`/清零计数/置空锁定；
+  `unLocked` 额外清失败计数与临时锁定；建号（`save`/SSO 自动建号）写 `pwd_update_time=now`、
+  `pwd_error_count=0`；
+- 错误码：`10041023`~`10041029`（`PWD_MUST_CHANGE`/`PWD_EXPIRED`/`PWD_WEAK`/`PWD_IN_HISTORY`/
+  `ACCOUNT_TEMP_LOCKED`/`LOGIN_PWD_DISABLED`/`PWD_CONFIG_INVALID`）；
+- 登录/刷新/`info` 响应带 `mustChangePwd`/`pwdExpired`/`warnExpire`（关闭态 `false/false/null`）；
+- 数据模型：`sys_user` 三列（`pwd_update_time`/`pwd_error_count`/`pwd_lock_time`）+
+  `sys_user_pwd_history` 表；升级 SQL：`doc/sql/upgrade/add_pwd_policy.sql`
+  （加列/建表/两行种子/存量 `pwd_update_time` 回填，幂等可连跑两次）。
+
 ## 目录结构
 
 ```

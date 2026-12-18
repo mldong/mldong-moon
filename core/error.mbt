@@ -24,6 +24,9 @@ pub(all) suberror MldongError {
   /// 「参数校验失败」钦定为此码；moon_zod 拒绝必填/类型不合、checkUnique 撞唯一键都走这档
   /// （UC-0610 精确断此码，L3 B14/B03/B06 实测量出旧映射））
   InvalidParam(String)
+  /// 指定业务码的失败（契约新码段用：口令安全 10041023~10041029、新旧密码相同 10000004
+  /// 等——码与文案由调用方给定，不走 9999xxxx 通用档）
+  BizCode(Int, String)
 }
 
 ///|
@@ -36,6 +39,7 @@ pub fn MldongError::code(self : MldongError) -> Int {
     Conflict(_) => 99990003
     InvalidParam(_) => 99999999
     NoPermission(_) => 99990406
+    BizCode(code, _) => code
   }
 }
 
@@ -49,5 +53,6 @@ pub fn MldongError::message(self : MldongError) -> String {
     NotFound(msg) => msg
     Internal(msg) => msg
     InvalidParam(msg) => msg
+    BizCode(_, msg) => msg
   }
 }

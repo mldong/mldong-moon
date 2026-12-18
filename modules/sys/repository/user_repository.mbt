@@ -85,17 +85,75 @@ pub impl @dao.UserDao for UserRepository with fn update_password(
   id,
   password,
   salt,
+  pwd_update_time,
 ) {
-  let (sql, params) = @core.build_update(
-    "sys_user",
-    [
-      @core.SetPair::{ col: "password", val: S(password) },
-      @core.SetPair::{ col: "salt", val: S(salt) },
-      @core.SetPair::{ col: "update_time", val: S(@core.now_str()) },
-    ],
-    @core.where_().eq("id", L(id)),
+  // 原生 SQL（不经 build_update）：pwd_lock_time 必须显式置 NULL，builder 对 N 是跳过；
+  // pwd_update_time 由调用方给 Some(now)（改密）或 None（重置 → NULL，下次登录强制改密）
+  let conn = open_conn(self.base.config)
+  errdefer close_conn(conn)
+  let _ = x(
+    conn,
+    "UPDATE sys_user SET password = ?, salt = ?, update_time = ?, pwd_update_time = ?, pwd_error_count = 0, pwd_lock_time = NULL WHERE id = ?",
+    match pwd_update_time {
+      Some(t) => [
+        @moondb.Text(password),
+        @moondb.Text(salt),
+        @moondb.Text(@core.now_str()),
+        @moondb.Text(t),
+        @moondb.Int64(id),
+      ]
+      None => [
+        @moondb.Text(password),
+        @moondb.Text(salt),
+        @moondb.Text(@core.now_str()),
+        @moondb.Null,
+        @moondb.Int64(id),
+      ]
+    },
   )
-  let _ = self.base.exec(sql, params)
+  conn.close()
+}
+
+///|
+pub impl @dao.UserDao for UserRepository with fn bump_pwd_fail(self, id) {
+  let conn = open_conn(self.base.config)
+  errdefer close_conn(conn)
+  let _ = x(
+    conn,
+    "UPDATE sys_user SET pwd_error_count = COALESCE(pwd_error_count, 0) + 1 WHERE id = ?",
+    [@moondb.Int64(id)],
+  )
+  let rows = q(
+    conn,
+    "SELECT COALESCE(pwd_error_count, 0) AS c FROM sys_user WHERE id = ?",
+    [@moondb.Int64(id)],
+  )
+  conn.close()
+  if rows.is_empty() { 0 } else { row_int_d(rows[0], "c", 0) }
+}
+
+///|
+pub impl @dao.UserDao for UserRepository with fn apply_pwd_lock(self, id, lock_time) {
+  let conn = open_conn(self.base.config)
+  errdefer close_conn(conn)
+  let _ = x(
+    conn,
+    "UPDATE sys_user SET pwd_lock_time = ?, pwd_error_count = 0 WHERE id = ?",
+    [@moondb.Text(lock_time), @moondb.Int64(id)],
+  )
+  conn.close()
+}
+
+///|
+pub impl @dao.UserDao for UserRepository with fn clear_pwd_fail(self, id) {
+  let conn = open_conn(self.base.config)
+  errdefer close_conn(conn)
+  let _ = x(
+    conn,
+    "UPDATE sys_user SET pwd_error_count = 0, pwd_lock_time = NULL WHERE id = ?",
+    [@moondb.Int64(id)],
+  )
+  conn.close()
 }
 
 ///|
@@ -148,6 +206,9 @@ pub extend UserRepository with @dao.UserDao::{
   find_by_ids,
   set_locked,
   update_password,
+  bump_pwd_fail,
+  apply_pwd_lock,
+  clear_pwd_fail,
   select_options,
   list_simple,
 }

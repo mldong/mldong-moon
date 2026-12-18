@@ -6,7 +6,7 @@
 
 ///|
 pub struct SysQueryApiImpl {
-  user_svc : @svc.UserServiceImpl[@repo.UserRepository]
+  user_svc : @svc.UserServiceImpl[@repo.UserRepository, @repo.UserPwdHistoryRepository]
   dept_svc : @svc.DeptServiceImpl[@repo.DeptRepository]
   post_svc : @svc.PostServiceImpl[@repo.PostRepository]
   rbac_dao : @repo.RbacRepository
@@ -17,7 +17,14 @@ pub fn SysQueryApiImpl::make(
   config : @core.MysqlConfig,
 ) -> SysQueryApiImpl {
   {
-    user_svc: @svc.UserServiceImpl::{ dao: @repo.UserRepository::make(config), default_password_of: fn() { @core.DEFAULT_PASSWORD } },
+    user_svc: @svc.UserServiceImpl::{
+      dao: @repo.UserRepository::make(config),
+      history_dao: @repo.UserPwdHistoryRepository::make(config),
+      default_password_of: fn() { @core.DEFAULT_PASSWORD },
+      // 插件查询面不参与登录/改密策略判定（只读投影），开关恒关闭
+      pwd_enabled_of: fn() { false },
+      pwd_config_of: fn() { "" },
+    },
     dept_svc: @svc.DeptServiceImpl::{ dao: @repo.DeptRepository::make(config) },
     post_svc: @svc.PostServiceImpl::{ dao: @repo.PostRepository::make(config) },
     rbac_dao: @repo.RbacRepository::make(config),

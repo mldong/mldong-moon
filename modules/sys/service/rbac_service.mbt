@@ -15,6 +15,8 @@ pub(open) trait RbacService {
   /// （CommonConstant.SUPER_ADMIN_PERM_FLAG，前端按它放行全部路由），其余按
   /// user_role→role_menu→menu.code 现取，appCode 取请求域。
   async fn perm_codes(Self, user_id : Int64, app_code : String) -> Array[String] raise @core.MldongError
+  /// 用户角色编码（user_role ⋈ role.code；口令安全 loginPwdExemptRoles 判定用）
+  async fn role_codes(Self, user_id : Int64, app_code : String) -> Array[String] raise @core.MldongError
 }
 
 ///|
@@ -94,6 +96,15 @@ pub impl[D : @dao.RbacDao] RbacService for RbacServiceImpl[D] with fn perm_codes
 }
 
 ///|
+pub impl[D : @dao.RbacDao] RbacService for RbacServiceImpl[D] with fn role_codes(
+  self,
+  user_id,
+  app_code,
+) {
+  self.dao.find_role_codes(user_id, app_code)
+}
+
+///|
 pub impl[D : @dao.RbacDao] @port.PermissionProvider for RbacServiceImpl[D] with fn get_roles(
   self,
   login_id,
@@ -136,6 +147,7 @@ pub impl[D : @dao.RbacDao] @port.PermissionProvider for RbacServiceImpl[D] with 
 pub extend RbacServiceImpl with RbacService::{
   find_user_auth_by_name,
   perm_codes,
+  role_codes,
   find_user_auth_by_id,
   grant_user_roles,
   grant_role_menus,

@@ -59,6 +59,9 @@ CREATE TABLE `sys_config`  (
 -- ----------------------------
 INSERT INTO `sys_config` VALUES (2099000000000000101, '单点登录开关', 'SSO_ENABLED', 'default', 'false', 1, 1, '单点登录总开关（true/false）', '2026-12-16 00:00:00.000', 1, '2026-12-16 00:00:00.000', 1, 0);
 INSERT INTO `sys_config` VALUES (2099000000000000102, '单点登录配置', 'SSO_CONFIG', 'default', '{"systemCode":"","ticketTtlSeconds":60,"trustedSystems":[]}', 1, 1, '单点登录配置 JSON，密钥走环境变量', '2026-12-16 00:00:00.000', 1, '2026-12-16 00:00:00.000', 1, 0);
+-- 口令安全（密码策略）：总开关默认关闭；PWD_CONFIG 为 13 字段 JSON（group_code=default，不新增分组字典项）
+INSERT INTO `sys_config` VALUES (2099000000000000201, '口令安全开关', 'PWD_ENABLED', 'default', 'false', 1, 1, '口令安全总开关（true/false），默认关闭；开启后 PWD_CONFIG 生效', '2026-12-18 00:00:00.000', 1, '2026-12-18 00:00:00.000', 1, 0);
+INSERT INTO `sys_config` VALUES (2099000000000000202, '口令安全配置', 'PWD_CONFIG', 'default', '{"strengthEnabled":true,"minLength":8,"requiredClasses":3,"maxRepeat":5,"forbidUsername":true,"maxAgeDays":90,"warnDays":7,"historyCount":1,"failLimit":5,"lockMinutes":30,"loginPwdEnabled":true,"loginPwdExemptAccounts":[],"loginPwdExemptRoles":[]}', 1, 1, '口令安全配置 JSON，默认关闭，PWD_ENABLED=true 后生效', '2026-12-18 00:00:00.000', 1, '2026-12-18 00:00:00.000', 1, 0);
 
 -- ----------------------------
 -- Table structure for sys_dept
@@ -665,6 +668,9 @@ CREATE TABLE `sys_user`  (
   `update_time` datetime(3) NULL DEFAULT NULL COMMENT '更新时间',
   `update_user` bigint(20) NULL DEFAULT NULL COMMENT '更新用户',
   `is_deleted` tinyint(1) NULL DEFAULT 0 COMMENT '是否删除',
+  `pwd_update_time` datetime(3) NULL DEFAULT NULL COMMENT '密码最近修改时间',
+  `pwd_error_count` int NULL DEFAULT 0 COMMENT '连续登录失败次数',
+  `pwd_lock_time` datetime(3) NULL DEFAULT NULL COMMENT '失败锁定截止时间',
   PRIMARY KEY (`id`) USING BTREE,
   INDEX `idx_sys_user_user_name`(`user_name`) USING BTREE,
   INDEX `idx_sys_user_real_name`(`real_name`) USING BTREE,
@@ -675,14 +681,30 @@ CREATE TABLE `sys_user`  (
 -- Records of sys_user
 -- ----------------------------
 -- 演示账号：superAdmin 之外补 wuhao/lina（base-verify L3 B01「普通演示账号登录→工作台」的前置；
--- 密码同为 123456，散列/盐与家族统一种子逐字一致，别手改这两行的 password/salt）
-INSERT INTO `sys_user` VALUES (1567738052492341249, 'superAdmin', '超级管理员', NULL, NULL, '211a86bdebe70443aa2e567bfc1e4d6e', 'tyszoxth', '18600000000', '18276163680', 't.bqoqwhoo@kcshc.nc', 1, 1, 0, 1704792169135079426, 1705025204485042177, NULL, '2022-09-08 12:54:13.535', 0, '2023-09-22 09:08:49.157', 1567738052492341249, 0),
-(2086772723853299712, 'wuhao', '吴昊', NULL, NULL, '211a86bdebe70443aa2e567bfc1e4d6e', 'tyszoxth', '13800001009', NULL, NULL, 2, 3, 0, 2086772828224360448, 1705025419610894338, NULL, '2026-08-10 19:12:42.386', NULL, '2026-08-11 19:41:49.449', NULL, 0),
-(2086772715431137280, 'lina', '李娜', NULL, NULL, '211a86bdebe70443aa2e567bfc1e4d6e', 'tyszoxth', '13800001002', NULL, NULL, 2, 3, 0, 2086772828224360448, 1712271151770308609, NULL, '2026-08-10 19:12:40.379', NULL, '2026-08-11 19:41:47.443', NULL, 0);
-INSERT INTO `sys_user` VALUES (1686404946814533633, 'admin', '蒙立东', NULL, NULL, '211a86bdebe70443aa2e567bfc1e4d6e', 'tyszoxth', '18276163688', NULL, NULL, 2, 1, 0, 1704792169135079426, 1705025419610894338, NULL, '2023-08-01 23:54:05.866', 1567738052492341249, '2023-09-25 17:01:02.723', 1567738052492341249, 0);
-INSERT INTO `sys_user` VALUES (1711659551216500738, 'u0010', '黄红', '', NULL, '2f4896ecef0ce948d9340ab895f72159', 'vqylahu6', '13800000020', NULL, NULL, 2, 2, 0, 1711659720523776002, 1712271151770308609, NULL, '2023-10-10 16:26:52.774', 1567738052492341249, '2023-10-12 08:59:31.794', 1567738052492341249, 0);
-INSERT INTO `sys_user` VALUES (1711661958608584706, 'u0011', '王强', NULL, NULL, '1166408769777440bc33d42583712929', 'heco3yr0', '13602312301', NULL, NULL, 2, 1, 0, 1704792169135079426, 1712270597442670593, NULL, '2023-10-10 16:36:26.740', 1567738052492341249, '2023-10-12 08:59:40.703', 1567738052492341249, 0);
-INSERT INTO `sys_user` VALUES (1714545752097366017, 'u0012', '李青', NULL, NULL, 'a2575ec4a1f33a8f8ad40d2acd9bb5cb', 'a56uxlm2', '18264232652', NULL, NULL, 2, 2, 0, 1711659720523776002, 1705025419610894338, NULL, '2023-10-18 15:35:36.676', 1567738052492341249, '2023-10-18 15:35:44.231', 1567738052492341249, 0);
+-- 密码同为 123456，散列/盐与家族统一种子逐字一致，别手改这两行的 password/salt）。
+-- 口令安全三列（行尾追加：pwd_update_time/pwd_error_count/pwd_lock_time），
+-- pwd_update_time 按回填口径 COALESCE(update_time, create_time, NOW())。
+INSERT INTO `sys_user` VALUES (1567738052492341249, 'superAdmin', '超级管理员', NULL, NULL, '211a86bdebe70443aa2e567bfc1e4d6e', 'tyszoxth', '18600000000', '18276163680', 't.bqoqwhoo@kcshc.nc', 1, 1, 0, 1704792169135079426, 1705025204485042177, NULL, '2022-09-08 12:54:13.535', 0, '2023-09-22 09:08:49.157', 1567738052492341249, 0, '2023-09-22 09:08:49.157', 0, NULL),
+(2086772723853299712, 'wuhao', '吴昊', NULL, NULL, '211a86bdebe70443aa2e567bfc1e4d6e', 'tyszoxth', '13800001009', NULL, NULL, 2, 3, 0, 2086772828224360448, 1705025419610894338, NULL, '2026-08-10 19:12:42.386', NULL, '2026-08-11 19:41:49.449', NULL, 0, '2026-08-11 19:41:49.449', 0, NULL),
+(2086772715431137280, 'lina', '李娜', NULL, NULL, '211a86bdebe70443aa2e567bfc1e4d6e', 'tyszoxth', '13800001002', NULL, NULL, 2, 3, 0, 2086772828224360448, 1712271151770308609, NULL, '2026-08-10 19:12:40.379', NULL, '2026-08-11 19:41:47.443', NULL, 0, '2026-08-11 19:41:47.443', 0, NULL);
+INSERT INTO `sys_user` VALUES (1686404946814533633, 'admin', '蒙立东', NULL, NULL, '211a86bdebe70443aa2e567bfc1e4d6e', 'tyszoxth', '18276163688', NULL, NULL, 2, 1, 0, 1704792169135079426, 1705025419610894338, NULL, '2023-08-01 23:54:05.866', 1567738052492341249, '2023-09-25 17:01:02.723', 1567738052492341249, 0, '2023-09-25 17:01:02.723', 0, NULL);
+INSERT INTO `sys_user` VALUES (1711659551216500738, 'u0010', '黄红', '', NULL, '2f4896ecef0ce948d9340ab895f72159', 'vqylahu6', '13800000020', NULL, NULL, 2, 2, 0, 1711659720523776002, 1712271151770308609, NULL, '2023-10-10 16:26:52.774', 1567738052492341249, '2023-10-12 08:59:31.794', 1567738052492341249, 0, '2023-10-12 08:59:31.794', 0, NULL);
+INSERT INTO `sys_user` VALUES (1711661958608584706, 'u0011', '王强', NULL, NULL, '1166408769777440bc33d42583712929', 'heco3yr0', '13602312301', NULL, NULL, 2, 1, 0, 1704792169135079426, 1712270597442670593, NULL, '2023-10-10 16:36:26.740', 1567738052492341249, '2023-10-12 08:59:40.703', 1567738052492341249, 0, '2023-10-12 08:59:40.703', 0, NULL);
+INSERT INTO `sys_user` VALUES (1714545752097366017, 'u0012', '李青', NULL, NULL, 'a2575ec4a1f33a8f8ad40d2acd9bb5cb', 'a56uxlm2', '18264232652', NULL, NULL, 2, 2, 0, 1711659720523776002, 1705025419610894338, NULL, '2023-10-18 15:35:36.676', 1567738052492341249, '2023-10-18 15:35:44.231', 1567738052492341249, 0, '2023-10-18 15:35:44.231', 0, NULL);
+
+-- ----------------------------
+-- Table structure for sys_user_pwd_history
+-- ----------------------------
+DROP TABLE IF EXISTS `sys_user_pwd_history`;
+CREATE TABLE `sys_user_pwd_history`  (
+  `id` bigint NOT NULL COMMENT '主键ID',
+  `user_id` bigint NOT NULL COMMENT '用户ID',
+  `password` varchar(64) DEFAULT NULL COMMENT '历史密码（密文）',
+  `salt` varchar(10) DEFAULT NULL COMMENT '历史密码盐',
+  `create_time` datetime(3) DEFAULT NULL COMMENT '创建时间',
+  PRIMARY KEY (`id`),
+  KEY `idx_sys_user_pwd_history_user_id` (`user_id`)
+) ENGINE = InnoDB CHARACTER SET = utf8mb4 COLLATE = utf8mb4_general_ci COMMENT = '用户密码历史' ROW_FORMAT = Dynamic;
 
 -- ----------------------------
 -- Table structure for sys_user_role

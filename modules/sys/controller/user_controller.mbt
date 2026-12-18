@@ -201,18 +201,22 @@ pub fn[S : @port.TokenStore, P : @port.PermissionProvider, T : @svc.UserService,
         last_login = Some(@core.format_unix_utc(row.listing.login_time / 1000L))
       }
     }
-    let data = @dto.user_info_json(u, p.roles, p.super_admin, dept_name, last_login)
     // ext.isPlayer 扮演标记（vben5 fetchUserInfo 读 data.ext?.isPlayer 驱动"退出扮演"入口；
     // boot2 LoginUser.ext 同位）——投影 helper 收口 auth_service，未来审计切面共用
     let current_session = auth.read_session(current_token) catch {
       _ => None
     }
     let (is_player, player_account) = @svc.player_markers_of(current_session)
+    let (must_pwd, expired_pwd, warn_pwd) = @svc.pwd_markers_of(current_session)
     let ext_fields : Array[(String, Json)] = [("isPlayer", Json::boolean(is_player))]
     if is_player {
       ext_fields.push(("playUserAccount", Json::string(player_account)))
     }
     let ext_map : Map[String, Json] = Map::from_iter(ext_fields.iter())
+    let data = @dto.user_info_json(
+      u, p.roles, p.super_admin, dept_name, last_login,
+      must_pwd, expired_pwd, warn_pwd,
+    )
     match data {
       Json::Object(m) => {
         let _ = m.set("ext", Json::object(ext_map))
@@ -252,6 +256,19 @@ pub fn[S : @port.TokenStore, P : @port.PermissionProvider, T : @svc.UserService,
     // 旧密字段是 `password`（boot2 UserParam.UpdatePwd 分组 @NotBlank 的就是 password+newPassword），
     // 不是 oldPassword——base-verify L3 B02 据此实测量出。
     svc.update_password(ctx, uid, @core.text_or(body, "password", ""), @core.text_or(body, "newPassword", ""))
+    // 清会话口令标记（不踢下线；改密成功即解除强制改密拦截，同 ling-q-hub/mldong 各栈）
+    let token = @web.token_of(request)
+    if !token.is_empty() {
+      auth.update_token_session(token, @core.MARK_MUST_CHANGE, None) catch {
+        _ => ()
+      }
+      auth.update_token_session(token, @core.MARK_EXPIRED, None) catch {
+        _ => ()
+      }
+      auth.update_token_session(token, @core.MARK_WARN_EXPIRE, None) catch {
+        _ => ()
+      }
+    }
     @core.ok_empty()
   })
   // 修改个人头像（avatar 存 URL 串）
@@ -277,7 +294,8 @@ pub fn[S : @port.TokenStore, P : @port.PermissionProvider, T : @svc.UserService,
   let ghost_user = fn(id : Int64) -> @entity.User {
     {
       id, user_name: "", real_name: "", nick_name: None, avatar: None,
-      password: None, salt: None, mobile_phone: None, tel: None, email: None,
+      password: None, salt: None, pwd_update_time: None, pwd_error_count: None,
+      pwd_lock_time: None, mobile_phone: None, tel: None, email: None,
       admin_type: None, sex: None, is_locked: None, dept_id: None, post_id: None,
       remark: None, create_time: None, create_user: None, update_time: None,
       update_user: None, is_deleted: None,
@@ -581,10 +599,21 @@ pub fn[S : @port.TokenStore, P : @port.PermissionProvider, T : @svc.UserService,
         target_id,
         client_kvs,
       )
+      // 扮演是非密码登录：不置口令标记，响应恒 false/false/null（契约 §5.3.2 granter 口径）
+      let played_session = auth.read_session(r.token) catch {
+        _ => None
+      }
+      let (must_pwd, expired_pwd, warn_pwd) = @svc.pwd_markers_of(played_session)
       @core.ok_data({
         "userId": r.login_id,
         "token": r.token,
         "refreshToken": r.refresh_token,
+        "mustChangePwd": Json::boolean(must_pwd),
+        "pwdExpired": Json::boolean(expired_pwd),
+        "warnExpire": match warn_pwd {
+          Some(n) => Json::number(n.to_double())
+          None => Json::null()
+        },
       })
     }
   })
@@ -592,10 +621,21 @@ pub fn[S : @port.TokenStore, P : @port.PermissionProvider, T : @svc.UserService,
   // 回跳决策（原会话活直回 / rotate 兜底）在 service
   let un_play_user_handler : @mb.Handler = @web.wrap(async fn(request) -> Json raise @core.MldongError {
     let r = @svc.unplay(auth, @web.token_of(request))
+    // 回跳的是操作者原会话（或 rotate 兜底新对）：三字段按该会话标记投影
+    let back_session = auth.read_session(r.token) catch {
+      _ => None
+    }
+    let (must_pwd, expired_pwd, warn_pwd) = @svc.pwd_markers_of(back_session)
     @core.ok_data({
       "userId": r.login_id,
       "token": r.token,
       "refreshToken": r.refresh_token,
+      "mustChangePwd": Json::boolean(must_pwd),
+      "pwdExpired": Json::boolean(expired_pwd),
+      "warnExpire": match warn_pwd {
+        Some(n) => Json::number(n.to_double())
+        None => Json::null()
+      },
     })
   })
   g.post(ctx, "/sys/user/logoutByTokenValue", logout_by_token_handler)

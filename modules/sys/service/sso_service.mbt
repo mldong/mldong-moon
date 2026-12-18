@@ -210,6 +210,10 @@ async fn[U : @dao.UserDao, D : @dao.DeptDao, R : @dao.RoleDao, P : @dao.PostDao]
     avatar: None,
     password: Some(@core.md5_hex(plain + salt)),
     salt: Some(salt),
+    // 口令安全三列：建号即写（对齐 C# createBaseUser）——防止开启后 SSO 建号用户被判“从未更换→已过期”
+    pwd_update_time: Some(now),
+    pwd_error_count: Some(0),
+    pwd_lock_time: None,
     mobile_phone: Some(mobile),
     tel: None,
     email: None,

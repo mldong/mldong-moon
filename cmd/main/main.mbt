@@ -89,6 +89,16 @@ async fn main raise {
   // 插件字典贡献面的落点（UC-0432）：declare 走活数组、answer_only 走枚举注册中心
   let dict_sink = @host.FrameworkDictSink::new(enum_registry)
   let root = @mb.Module(ctx => {
+    // 口令安全强制改密拦截（middleware 先于路由匹配；关闭态零开销直通）：
+    // 豁免面判定复用总 policy（与免登录白名单同一套），强制改密白名单 7 条在 core/pwd_policy。
+    // 详见 modules/sys/controller/pwd_guard.mbt 选型注。
+    ctx.add_middleware(
+      @sys.pwd_middleware(
+        auth,
+        fn(path) { policy.resolve(path) is @guard.Public },
+        fn() { holder.get(@core.PWD_ENABLED_KEY, "false").trim().to_owned().to_lower() == "true" },
+      ),
+    )
     ctx.use_(@sys.install(config, g, auth, holder, enum_registry, [fn() { dict_sink.list_declared() }])) catch {
       _ => abort("sys 模块挂载失败")
     }

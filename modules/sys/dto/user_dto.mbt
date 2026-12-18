@@ -254,13 +254,17 @@ pub fn parse_info(body : Json) -> UserSaveReq raise @core.MldongError {
 
 ///|
 /// 个人信息出参（boot2 /sys/user/info → LoginUser 的骨架子集：用户字段 + 角色/超管位；
-/// deptName/lastLoginTime 契约键由控制器实时补——boot2 loginHandler.postLogin 同位）
+/// deptName/lastLoginTime 契约键由控制器实时补——boot2 loginHandler.postLogin 同位）；
+/// 口令状态三字段随带（关闭态 false/false/null，契约 §5.3.2 第 7 步）
 pub fn user_info_json(
   u : @entity.User,
   roles : Array[String],
   super_admin : Bool,
   dept_name : String?,
   last_login_time : String?,
+  must_change_pwd : Bool,
+  pwd_expired : Bool,
+  warn_expire : Int?,
 ) -> Json {
   let base = match user_json(u) {
     Object(map) => map
@@ -284,6 +288,15 @@ pub fn user_info_json(
     "lastLoginTime",
     match last_login_time {
       Some(s) => Json::string(s)
+      None => Json::null()
+    },
+  )
+  let _ = base.set("mustChangePwd", Json::boolean(must_change_pwd))
+  let _ = base.set("pwdExpired", Json::boolean(pwd_expired))
+  let _ = base.set(
+    "warnExpire",
+    match warn_expire {
+      Some(n) => Json::number(n.to_double())
       None => Json::null()
     },
   )

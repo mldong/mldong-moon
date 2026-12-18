@@ -18,7 +18,7 @@ def check(name,cond,detail=''):
 
 # RR1 正向：登录 → rotate → 新对
 r=post('/sys/login',{'userName':'superAdmin','password':'123456'})
-d=r['data']; check('RR0 login shape', r['code']==0 and set(d.keys())=={'token','refreshToken','userId'} and d['userId']=='1567738052492341249', str(sorted(d.keys())))
+d=r['data']; check('RR0 login shape', r['code']==0 and set(d.keys())=={'token','refreshToken','userId','mustChangePwd','pwdExpired','warnExpire'} and d['userId']=='1567738052492341249' and d['mustChangePwd'] is False and d['pwdExpired'] is False and d['warnExpire'] is None, str(sorted(d.keys())))
 r1=post('/sys/refreshToken',{'refreshToken':d['refreshToken']})
 check('RR1 rotate 200/新对', r1['code']==0 and r1['data']['token']!=d['token'] and r1['data']['refreshToken']!=d['refreshToken'] and r1['data']['userId']==d['userId'])
 nd=r1['data']

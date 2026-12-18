@@ -39,15 +39,20 @@ pub(open) trait UserService {
 }
 
 ///|
-pub(all) struct UserServiceImpl[R] {
+pub(all) struct UserServiceImpl[R, H] {
   dao : R
+  /// 口令历史仓储（historyCount>0 时比对/写入/裁剪；未启用不碰）
+  history_dao : H
   /// 默认密码明文取值（boot2 ConstantContextHolder.getDefaultPassword 同位：
   /// 配置 holder/env 优先，缺省 123456——构造方注入，service 不依赖 holder 类型）
   mut default_password_of : () -> String
+  /// 口令安全总开关（PWD_ENABLED，默认关闭）与策略 JSON（PWD_CONFIG）读取链
+  mut pwd_enabled_of : () -> Bool
+  mut pwd_config_of : () -> String
 }
 
 ///|
-pub impl[R : @dao.UserDao] UserService for UserServiceImpl[R] with fn save(self, ctx, req) {
+pub impl[R : @dao.UserDao, H : @dao.UserPwdHistoryDao] UserService for UserServiceImpl[R, H] with fn save(self, ctx, req) {
   match validate(req) {
     Some(msg) => raise @core.MldongError::InvalidInput(msg)
     None => ()
@@ -68,6 +73,10 @@ pub impl[R : @dao.UserDao] UserService for UserServiceImpl[R] with fn save(self,
     avatar: None,
     password: Some(@core.md5_hex(default_password + salt)),
     salt: Some(salt),
+    // 口令安全三列：建号即写（对齐 ling-q-hub createBaseUser/C#）——开启后新建用户不误判“从未更换”
+    pwd_update_time: Some(@core.now_str()),
+    pwd_error_count: Some(0),
+    pwd_lock_time: None,
     mobile_phone: req.mobile_phone,
     tel: req.tel,
     email: req.email,
@@ -89,7 +98,7 @@ pub impl[R : @dao.UserDao] UserService for UserServiceImpl[R] with fn save(self,
 }
 
 ///|
-pub impl[R : @dao.UserDao] UserService for UserServiceImpl[R] with fn update(self, ctx, req) {
+pub impl[R : @dao.UserDao, H : @dao.UserPwdHistoryDao] UserService for UserServiceImpl[R, H] with fn update(self, ctx, req) {
   match validate(req) {
     Some(msg) => raise @core.MldongError::InvalidInput(msg)
     None => ()
@@ -114,6 +123,9 @@ pub impl[R : @dao.UserDao] UserService for UserServiceImpl[R] with fn update(sel
     avatar: None,
     password: None,
     salt: None,
+    pwd_update_time: None,
+    pwd_error_count: None,
+    pwd_lock_time: None,
     mobile_phone: req.mobile_phone,
     tel: req.tel,
     email: req.email,
@@ -133,7 +145,7 @@ pub impl[R : @dao.UserDao] UserService for UserServiceImpl[R] with fn update(sel
 }
 
 ///|
-pub impl[R : @dao.UserDao] UserService for UserServiceImpl[R] with fn remove_by_ids(self, _ctx, ids) {
+pub impl[R : @dao.UserDao, H : @dao.UserPwdHistoryDao] UserService for UserServiceImpl[R, H] with fn remove_by_ids(self, _ctx, ids) {
   if ids.is_empty() {
     raise @core.MldongError::InvalidInput("ids 不能为空")
   }
@@ -141,7 +153,7 @@ pub impl[R : @dao.UserDao] UserService for UserServiceImpl[R] with fn remove_by_
 }
 
 ///|
-pub impl[R : @dao.UserDao] UserService for UserServiceImpl[R] with fn find_by_id(
+pub impl[R : @dao.UserDao, H : @dao.UserPwdHistoryDao] UserService for UserServiceImpl[R, H] with fn find_by_id(
   self,
   _ctx,
   id,
@@ -153,7 +165,7 @@ pub impl[R : @dao.UserDao] UserService for UserServiceImpl[R] with fn find_by_id
 }
 
 ///|
-pub impl[R : @dao.UserDao] UserService for UserServiceImpl[R] with fn page(self, _ctx, req) {
+pub impl[R : @dao.UserDao, H : @dao.UserPwdHistoryDao] UserService for UserServiceImpl[R, H] with fn page(self, _ctx, req) {
   // 业务硬条件（对齐 boot2 page 语义）+ m_ 动态条件（通用查询件解析，mldong 框架同约定）
   let w = @core.where_()
   let _ = w.eq("t.is_deleted", @core.I(0))
@@ -179,7 +191,7 @@ pub impl[R : @dao.UserDao] UserService for UserServiceImpl[R] with fn page(self,
 
 ///|
 ///|
-pub impl[R : @dao.UserDao] UserService for UserServiceImpl[R] with fn find_by_ids(self, _ctx, ids) {
+pub impl[R : @dao.UserDao, H : @dao.UserPwdHistoryDao] UserService for UserServiceImpl[R, H] with fn find_by_ids(self, _ctx, ids) {
   if ids.is_empty() {
     return []
   }
@@ -187,7 +199,7 @@ pub impl[R : @dao.UserDao] UserService for UserServiceImpl[R] with fn find_by_id
 }
 
 ///|
-pub impl[R : @dao.UserDao] UserService for UserServiceImpl[R] with fn set_locked(
+pub impl[R : @dao.UserDao, H : @dao.UserPwdHistoryDao] UserService for UserServiceImpl[R, H] with fn set_locked(
   self,
   _ctx,
   ids,
@@ -197,11 +209,17 @@ pub impl[R : @dao.UserDao] UserService for UserServiceImpl[R] with fn set_locked
     raise @core.MldongError::InvalidInput("ids 不能为空")
   }
   self.dao.set_locked(ids, locked)
+  // 解锁（unLocked）额外清失败计数与临时锁定（对齐契约 §5.3.5 / C#；显式置空 pwd_lock_time）
+  if locked == 0 {
+    for id in ids {
+      self.dao.clear_pwd_fail(id)
+    }
+  }
   ids.length()
 }
 
 ///|
-pub impl[R : @dao.UserDao] UserService for UserServiceImpl[R] with fn reset_password(self, _ctx, ids) {
+pub impl[R : @dao.UserDao, H : @dao.UserPwdHistoryDao] UserService for UserServiceImpl[R, H] with fn reset_password(self, _ctx, ids) {
   if ids.is_empty() {
     raise @core.MldongError::InvalidInput("ids 不能为空")
   }
@@ -211,7 +229,8 @@ pub impl[R : @dao.UserDao] UserService for UserServiceImpl[R] with fn reset_pass
       // 超管不允许重置（boot2 resetPwd 同过滤）
       Some(u) => if u.admin_type != Some(1) {
         let salt = @core.random_salt()
-        self.dao.update_password(id, @core.md5_hex((self.default_password_of)() + salt), salt)
+        // pwd_update_time=NULL → 开启后下次登录走强制改密；清零计数/置空锁（对齐 C#，恒执行）
+        self.dao.update_password(id, @core.md5_hex((self.default_password_of)() + salt), salt, None)
         n = n + 1
       }
       None => ()
@@ -221,17 +240,17 @@ pub impl[R : @dao.UserDao] UserService for UserServiceImpl[R] with fn reset_pass
 }
 
 ///|
-pub impl[R : @dao.UserDao] UserService for UserServiceImpl[R] with fn select_options(self, _ctx, keywords) {
+pub impl[R : @dao.UserDao, H : @dao.UserPwdHistoryDao] UserService for UserServiceImpl[R, H] with fn select_options(self, _ctx, keywords) {
   self.dao.select_options(keywords)
 }
 
 ///|
-pub impl[R : @dao.UserDao] UserService for UserServiceImpl[R] with fn list_simple(self, _ctx) {
+pub impl[R : @dao.UserDao, H : @dao.UserPwdHistoryDao] UserService for UserServiceImpl[R, H] with fn list_simple(self, _ctx) {
   self.dao.list_simple()
 }
 
 ///|
-pub impl[R : @dao.UserDao] UserService for UserServiceImpl[R] with fn update_info(self, ctx, req) {
+pub impl[R : @dao.UserDao, H : @dao.UserPwdHistoryDao] UserService for UserServiceImpl[R, H] with fn update_info(self, ctx, req) {
   let old = match self.dao.find_by_id(req.id) {
     Some(u) => u
     None => raise @core.MldongError::NotFound("用户不存在: \{req.id}")
@@ -246,6 +265,9 @@ pub impl[R : @dao.UserDao] UserService for UserServiceImpl[R] with fn update_inf
     avatar: old.avatar,
     password: old.password,
     salt: old.salt,
+    pwd_update_time: old.pwd_update_time,
+    pwd_error_count: old.pwd_error_count,
+    pwd_lock_time: old.pwd_lock_time,
     mobile_phone: old.mobile_phone,
     tel: old.tel,
     email: old.email,
@@ -265,7 +287,7 @@ pub impl[R : @dao.UserDao] UserService for UserServiceImpl[R] with fn update_inf
 }
 
 ///|
-pub impl[R : @dao.UserDao] UserService for UserServiceImpl[R] with fn update_password(
+pub impl[R : @dao.UserDao, H : @dao.UserPwdHistoryDao] UserService for UserServiceImpl[R, H] with fn update_password(
   self,
   _ctx,
   id,
@@ -276,18 +298,85 @@ pub impl[R : @dao.UserDao] UserService for UserServiceImpl[R] with fn update_pas
     Some(u) => u
     None => raise @core.MldongError::NotFound("用户不存在: \{id}")
   }
+  // 1. 新旧相同 → 10000004（契约 §5.3.4 第 2 步；moon 新引入，码/文案对齐 Java canonical）
+  if new_password == old_password {
+    raise @core.MldongError::BizCode(@core.CODE_PWD_REPEAT, @core.MSG_PWD_REPEAT)
+  }
+  // 2. 旧密校验（moon 既有口径 99990004「旧密码不正确」，不对齐其它栈 10000002——base-contract 记账差异）
   if !@core.password_matches(old_password, u.password, u.salt) {
     raise @core.MldongError::Business("旧密码不正确")
   }
-  if new_password.length() < 6 {
-    raise @core.MldongError::InvalidInput("新密码长度至少 6 位")
+  // 3. 策略面（PWD_ENABLED=true 且 PWD_CONFIG 合法 JSON 对象才生效；非法降级未启用并 warn）
+  let cfg = if (self.pwd_enabled_of)() {
+    let parsed = @core.parse_pwd_config((self.pwd_config_of)())
+    if parsed is None {
+      println("[pwd] 口令安全已开启但 PWD_CONFIG 缺失或非法（需为 JSON 对象），按未启用处理")
+    }
+    parsed
+  } else {
+    None
   }
+  match cfg {
+    Some(c) => {
+      // 3a. 强度校验（全员含超管；不满足回 10041025 + 明细）
+      if c.strength_enabled {
+        match @core.check_strength(new_password, u.user_name, c) {
+          Some(detail) => raise @core.MldongError::BizCode(@core.CODE_WEAK, detail)
+          None => ()
+        }
+      }
+      // 3b. 新密码不得为系统默认密码（无条件，不受 strengthEnabled 控制）
+      if new_password == (self.default_password_of)() {
+        raise @core.MldongError::BizCode(@core.CODE_WEAK, @core.MSG_DEFAULT_PASSWORD)
+      }
+      // 3c. 历史比对（historyCount>0）：先比当前密码（当前盐），再比最近 N 条（各自盐）
+      if c.history_count > 0 {
+        if @core.password_matches(new_password, u.password, u.salt) {
+          raise @core.MldongError::BizCode(@core.CODE_IN_HISTORY, @core.MSG_IN_HISTORY)
+        }
+        for h in self.history_dao.recent(u.id, c.history_count) {
+          if @core.password_matches(new_password, h.password, h.salt) {
+            raise @core.MldongError::BizCode(@core.CODE_IN_HISTORY, @core.MSG_IN_HISTORY)
+          }
+        }
+      }
+    }
+    None => {
+      // 关闭态保持 moon 既有最小长度闸（moon 现样记账保留；开启后由 minLength/strengthEnabled 接管）
+      if new_password.length() < 6 {
+        raise @core.MldongError::InvalidInput("新密码长度至少 6 位")
+      }
+    }
+  }
+  // 4. 盐轮换 + 落库（新盐哈希 + 新盐同时写；pwd_update_time=now、计数清零、锁定置空——显式 NULL）
   let salt = @core.random_salt()
-  self.dao.update_password(id, @core.md5_hex(new_password + salt), salt)
+  self.dao.update_password(id, @core.md5_hex(new_password + salt), salt, Some(@core.now_str()))
+  // 5. 写历史 + 裁剪（启用且 historyCount>0：只存改密前密文+盐，按 id desc 留最近 N 条）
+  match cfg {
+    Some(c) =>
+      if c.history_count > 0 {
+        match u.password {
+          Some(old_hash) => {
+            self.history_dao.insert(
+              @entity.UserPwdHistory::{
+                id: @core.next_id(),
+                user_id: id,
+                password: Some(old_hash),
+                salt: u.salt,
+                create_time: Some(@core.now_str()),
+              },
+            )
+            self.history_dao.trim(id, c.history_count)
+          }
+          None => ()
+        }
+      }
+    None => ()
+  }
 }
 
 ///|
-pub impl[R : @dao.UserDao] UserService for UserServiceImpl[R] with fn update_avatar(
+pub impl[R : @dao.UserDao, H : @dao.UserPwdHistoryDao] UserService for UserServiceImpl[R, H] with fn update_avatar(
   self,
   ctx,
   id,
@@ -305,6 +394,9 @@ pub impl[R : @dao.UserDao] UserService for UserServiceImpl[R] with fn update_ava
     avatar: Some(avatar),
     password: old.password,
     salt: old.salt,
+    pwd_update_time: old.pwd_update_time,
+    pwd_error_count: old.pwd_error_count,
+    pwd_lock_time: old.pwd_lock_time,
     mobile_phone: old.mobile_phone,
     tel: old.tel,
     email: old.email,

@@ -19,19 +19,34 @@ pub fn[S : @port.TokenStore, P : @port.PermissionProvider] install(
   @mb.Module(ctx => {
     let rbac_dao = @repo.RbacRepository::make(config)
     let rbac_svc = @svc.RbacServiceImpl::{ dao: rbac_dao }
-    @ctrl.register_login(ctx, auth, rbac_svc, fn() { holder.get_bool("MOLE_CAPTCHA_OPEN", false) })
+    let user_dao = @repo.UserRepository::make(config)
+    let pwd_enabled_of = fn() { holder.get(@core.PWD_ENABLED_KEY, "false").trim().to_owned().to_lower() == "true" }
+    let pwd_config_of = fn() { holder.get(@core.PWD_CONFIG_KEY, "") }
+    @ctrl.register_login(
+      ctx,
+      auth,
+      rbac_svc,
+      user_dao,
+      fn() { holder.get_bool("MOLE_CAPTCHA_OPEN", false) },
+      pwd_enabled_of,
+      pwd_config_of,
+      fn() { holder.get("M_DEFAULT_PASSWORD", @core.DEFAULT_PASSWORD) },
+    )
     // 验证码 + SM2 公钥（公开面 ctx 直挂，豁免在 main 免名单；登录联动在 login_controller）
     @ctrl.register_captcha(ctx)
     // 常量 holder（boot2 ConstantContext 同位）：启动灌入，config 写路刷新；
     // 默认密码等系统参数从这读（env 优先），user service 经闭包注入不依赖 holder 类型
-    let user_dao = @repo.UserRepository::make(config)
     let dept_dao = @repo.DeptRepository::make(config)
     let config_dao = @repo.ConfigRepository::make(config)
     // holder 由 main 建实例传入（本模块只灌入/刷新）
     holder.load_items(config_dao.list_all().map(fn(c) { (c.code, c.content) }))
     let user_svc = @svc.UserServiceImpl::{
       dao: user_dao,
+      history_dao: @repo.UserPwdHistoryRepository::make(config),
       default_password_of: fn() { holder.get("M_DEFAULT_PASSWORD", @core.DEFAULT_PASSWORD) },
+      // 口令安全读链：PWD_ENABLED（默认关闭，trim 小写 == "true"）+ PWD_CONFIG（容错解析在 service）
+      pwd_enabled_of,
+      pwd_config_of,
     }
     @ctrl.register(ctx, user_svc, rbac_svc, g, auth, async fn() raise @core.MldongError { dept_dao.list_all() }) catch {
       e => abort("sys 模块 user 路由注册失败: \{e}")
@@ -178,6 +193,16 @@ pub fn[S : @port.TokenStore, P : @port.PermissionProvider] install(
       e => abort("sys 模块 dictItem 路由注册失败: \{e}")
     }
   })
+}
+
+///|
+/// 口令安全强制改密拦截中间件（main 装配处注册；实现与选型注见 controller/pwd_guard.mbt）
+pub fn[S : @port.TokenStore, P] pwd_middleware(
+  auth : @app.TokenAuth[S, P],
+  is_exempt : (String) -> Bool,
+  pwd_enabled_of : () -> Bool,
+) -> @mb.Middleware {
+  @ctrl.pwd_middleware(auth, is_exempt, pwd_enabled_of)
 }
 
 ///|

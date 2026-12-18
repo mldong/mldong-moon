@@ -44,6 +44,14 @@ impl RbacService for StubRbac with fn perm_codes(self, user_id, app_code) {
 }
 
 ///|
+impl RbacService for StubRbac with fn role_codes(self, user_id, app_code) {
+  let _ = self
+  let _ = user_id
+  let _ = app_code
+  []
+}
+
+///|
 struct FixedPerms {}
 
 ///|
@@ -83,6 +91,9 @@ fn make_user(id : Int64, name : String, locked? : Bool = false, super_admin? : B
     is_locked: Some(if locked { 1 } else { 0 }),
     password: Some(@core.md5_hex("pw123" + salt)),
     salt: Some(salt),
+    pwd_update_time: None,
+    pwd_error_count: Some(0),
+    pwd_lock_time: None,
   }
 }
 
@@ -98,10 +109,136 @@ fn make_rbac(users : Array[@entity.UserAuth]) -> StubRbac {
 }
 
 ///|
+/// UserDao 桩：登录编排测试不碰口令安全写路（开关恒关闭），全部 no-op
+struct StubUsers {}
+
+///|
+impl @dao.UserDao for StubUsers with fn insert(self, u) {
+  let _ = self
+  let _ = u
+  0L
+}
+
+///|
+impl @dao.UserDao for StubUsers with fn update(self, u) {
+  let _ = self
+  let _ = u
+}
+
+///|
+impl @dao.UserDao for StubUsers with fn remove_by_ids(self, ids) {
+  let _ = self
+  let _ = ids
+}
+
+///|
+impl @dao.UserDao for StubUsers with fn find_by_id(self, id) {
+  let _ = self
+  let _ = id
+  None
+}
+
+///|
+impl @dao.UserDao for StubUsers with fn find_by_user_name(self, name) {
+  let _ = self
+  let _ = name
+  None
+}
+
+///|
+impl @dao.UserDao for StubUsers with fn find_by_mobile_phone(self, phone) {
+  let _ = self
+  let _ = phone
+  None
+}
+
+///|
+impl @dao.UserDao for StubUsers with fn insert_with_roles(self, u, roles) {
+  let _ = self
+  let _ = u
+  let _ = roles
+}
+
+///|
+impl @dao.UserDao for StubUsers with fn page(self, w, page_num, _page_size) {
+  let _ = self
+  let _ = w
+  (page_num, [])
+}
+
+///|
+impl @dao.UserDao for StubUsers with fn find_by_ids(self, ids) {
+  let _ = self
+  let _ = ids
+  []
+}
+
+///|
+impl @dao.UserDao for StubUsers with fn set_locked(self, ids, locked) {
+  let _ = self
+  let _ = ids
+  let _ = locked
+}
+
+///|
+impl @dao.UserDao for StubUsers with fn update_password(self, id, password, salt, pwd_update_time) {
+  let _ = self
+  let _ = id
+  let _ = password
+  let _ = salt
+  let _ = pwd_update_time
+}
+
+///|
+impl @dao.UserDao for StubUsers with fn bump_pwd_fail(self, id) {
+  let _ = self
+  let _ = id
+  0
+}
+
+///|
+impl @dao.UserDao for StubUsers with fn apply_pwd_lock(self, id, lock_time) {
+  let _ = self
+  let _ = id
+  let _ = lock_time
+}
+
+///|
+impl @dao.UserDao for StubUsers with fn clear_pwd_fail(self, id) {
+  let _ = self
+  let _ = id
+}
+
+///|
+impl @dao.UserDao for StubUsers with fn select_options(self, keywords) {
+  let _ = self
+  let _ = keywords
+  []
+}
+
+///|
+impl @dao.UserDao for StubUsers with fn list_simple(self) {
+  let _ = self
+  []
+}
+
+///|
+/// 关闭口令安全的登录助手（测试不连库：users 桩 + 三闭包恒关）
+async fn login_plain(
+  auth : @app.TokenAuth[@mem.MemoryStore, FixedPerms],
+  rbac : StubRbac,
+  name : String,
+  pw : String,
+  kvs : Array[(String, String)],
+) -> LoginOutcome raise @core.MldongError {
+  login_by_password(auth, rbac, StubUsers::{}, name, pw, kvs, fn() { false }, fn() { "" }, fn() { "123456" })
+}
+
+///|
 async test "A1 login_by_password 正向：凭证编排 + 签会话" {
   let auth = make_auth()
   let rbac = make_rbac([make_user(1L, "alice")])
-  let r = login_by_password(auth, rbac, "alice", "pw123", [("appCode", "platform")])
+  let r = login_plain(auth, rbac, "alice", "pw123", [("appCode", "platform")])
   assert_eq(r.login_id, "1")
   assert_true(r.token.length() > 0 && r.refresh_token.length() > 0)
 }
@@ -110,11 +247,11 @@ async test "A1 login_by_password 正向：凭证编排 + 签会话" {
 async test "A2 login_by_password 错密与不存在同话术（防枚举）" {
   let auth = make_auth()
   let rbac = make_rbac([make_user(1L, "alice")])
-  match error_of(async fn() raise @core.MldongError { login_by_password(auth, rbac, "alice", "wrong", []) }) {
+  match error_of(async fn() raise @core.MldongError { login_plain(auth, rbac, "alice", "wrong", []) }) {
     Some(msg) => assert_eq(msg, "用户名或密码错误")
     None => assert_true(false)
   }
-  match error_of(async fn() raise @core.MldongError { login_by_password(auth, rbac, "ghost", "pw123", []) }) {
+  match error_of(async fn() raise @core.MldongError { login_plain(auth, rbac, "ghost", "pw123", []) }) {
     Some(msg) => assert_eq(msg, "用户名或密码错误")
     None => assert_true(false)
   }
@@ -124,7 +261,7 @@ async test "A2 login_by_password 错密与不存在同话术（防枚举）" {
 async test "A3 login_by_password 锁定拒绝" {
   let auth = make_auth()
   let rbac = make_rbac([make_user(1L, "bob", locked=true)])
-  match error_of(async fn() raise @core.MldongError { login_by_password(auth, rbac, "bob", "pw123", []) }) {
+  match error_of(async fn() raise @core.MldongError { login_plain(auth, rbac, "bob", "pw123", []) }) {
     Some(msg) => assert_eq(msg, "用户已锁定")
     None => assert_true(false)
   }
@@ -137,7 +274,7 @@ async test "A4 play 超管守卫：非超管不能扮演超管" {
     make_user(1L, "op"),
     make_user(2L, "boss", super_admin=true),
   ])
-  let op = login_by_password(auth, rbac, "op", "pw123", [])
+  let op = login_plain(auth, rbac, "op", "pw123", [])
   match error_of(async fn() raise @core.MldongError { play(auth, rbac, "1", op.token, false, 2L, []) }) {
     Some(msg) => assert_eq(msg, "非超级管理员不能扮演超级管理员")
     None => assert_true(false)
@@ -151,7 +288,7 @@ async test "A5 play 正向：目标身份会话 + extra 盖章 + 操作者会话
     make_user(1L, "op"),
     make_user(2L, "alice"),
   ])
-  let op = login_by_password(auth, rbac, "op", "pw123", [])
+  let op = login_plain(auth, rbac, "op", "pw123", [])
   let r = play(auth, rbac, "1", op.token, true, 2L, [("ua", "test-ua")])
   assert_eq(r.login_id, "2")
   let played = auth.read_session(r.token) catch { _ => None }
@@ -179,7 +316,7 @@ async test "A6 unplay 正向：回跳操作者原 token + played 会话注销" {
     make_user(1L, "op"),
     make_user(2L, "alice"),
   ])
-  let op = login_by_password(auth, rbac, "op", "pw123", [])
+  let op = login_plain(auth, rbac, "op", "pw123", [])
   let played = play(auth, rbac, "1", op.token, false, 2L, [])
   let r = unplay(auth, played.token)
   assert_eq(r.token, op.token)
@@ -200,7 +337,7 @@ async test "A6 unplay 正向：回跳操作者原 token + played 会话注销" {
 async test "A7 unplay 非扮演会话拒绝" {
   let auth = make_auth()
   let rbac = make_rbac([make_user(1L, "op")])
-  let op = login_by_password(auth, rbac, "op", "pw123", [])
+  let op = login_plain(auth, rbac, "op", "pw123", [])
   match error_of(async fn() raise @core.MldongError { unplay(auth, op.token) }) {
     Some(msg) => assert_eq(msg, "当前会话不是扮演会话")
     None => assert_true(false)
@@ -214,7 +351,7 @@ async test "A8 rotate 兜底：操作者原 access 过期、played 会话存活"
     make_user(1L, "op"),
     make_user(2L, "alice"),
   ])
-  let op = login_by_password(auth, rbac, "op", "pw123", [])
+  let op = login_plain(auth, rbac, "op", "pw123", [])
   // 5h 后操作者再扮演（其 access 还剩 1h 寿命）
   test_clock.val = test_clock.val + 5L * 3600L * 1000L
   let played = play(auth, rbac, "1", op.token, false, 2L, [])
@@ -246,7 +383,7 @@ async test "A9 player_markers_of：非扮演恒 false" {
   assert_eq(player_markers_of(None), (false, ""))
   let auth = make_auth()
   let rbac = make_rbac([make_user(1L, "op")])
-  let op = login_by_password(auth, rbac, "op", "pw123", [])
+  let op = login_plain(auth, rbac, "op", "pw123", [])
   let ss = auth.read_session(op.token) catch { _ => None }
   assert_eq(player_markers_of(ss), (false, ""))
 }
