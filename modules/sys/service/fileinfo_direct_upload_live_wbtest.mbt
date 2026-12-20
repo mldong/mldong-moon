@@ -2,6 +2,8 @@
 // moon-s3 / moon-file-storage 的 live 测试同款；配齐时把直传全链真跑：
 // initiate（S3 预签名 PUT）→ 客户端按凭证真 PUT（字节不过后端）→ complete（stat 回填）
 // → 读回同字节 → 未上传/大小不一致负向 → abort 清对象清行 → 普通 upload/分片在 S3 后端回归。
+// 尾档（stage-11）是连接复用回归：同一 S3Storage 连续请求不得新建连接——经计数代理
+// （scripts/http_conn_proxy.mjs）数 accepts；无代理时只跑功能不计数。
 // env：MLDONG_TEST_MINIO_ENDPOINT / _ACCESS_KEY / _SECRET_KEY / _BUCKET，
 // 可选 _SECURE / _REGION / _DOMAIN。只读写本次跑出来的对象，结束尽力清理。
 
@@ -101,6 +103,59 @@ async fn live_delete(storage : S3Storage, key : String) -> Unit {
       let _ = e
       println("live 清理 \{key} 未成功（不影响断言，人工复核）")
     }
+  }
+}
+
+///|
+/// 计数代理探针（连接复用档）：GET /__conns/hello 回 "counting-proxy-ok" 才算代理在位。
+/// pool=false——探测连接自身不进共享池，也不污染 accepts 判据窗。端点直连 MinIO 时
+/// 这条路由 404，探针判"无代理"，连接复用档只跑功能、不数连接。
+async fn proxy_hello(endpoint : String) -> Bool {
+  let url = "http://" + endpoint + "/__conns/hello"
+  let transport = @transport.AsyncHttpTransport::new(pool=false)
+  try {
+    let response = transport.send(@transport.Request::{
+      http_method: @transport.Method::Get,
+      url,
+      headers: [],
+      body: @transport.RequestBody::Empty,
+    })
+    let status = response.status
+    let body = response.body.read(64)
+    response.body.close()
+    status == 200 && body is Some(b) && b == b"counting-proxy-ok"
+  } catch {
+    _ => false
+  }
+}
+
+///|
+/// 计数代理读数：/__conns/count（accepts）或 /__conns/requests。pool=false——
+/// 两次读之间的 accepts 增量只来自被测请求本身（末次读自身那条连接含在答案里）。
+async fn proxy_count(endpoint : String, what : String) -> Int32 {
+  let url = "http://" + endpoint + "/__conns/" + what
+  let transport = @transport.AsyncHttpTransport::new(pool=false)
+  let response = transport.send(@transport.Request::{
+    http_method: @transport.Method::Get,
+    url,
+    headers: [],
+    body: @transport.RequestBody::Empty,
+  }) catch {
+    e => fail("计数代理读数失败: " + live_transport_text(e))
+  }
+  let text = match response.body.read(64) {
+    Some(bytes) =>
+      @utf8.decode(bytes) catch {
+        _ => fail("计数代理返回非 UTF-8: \{bytes}")
+      }
+    None => ""
+  }
+  response.body.close()
+  try {
+    let n : Int32 = @string.parse_int(text.trim())
+    n
+  } catch {
+    _ => fail("计数代理返回非整数: " + text)
   }
 }
 
@@ -226,4 +281,31 @@ async test "DU-LIVE 直传真链：预签名 PUT 真传 → complete → 回读/
   live_delete(storage, bad.object_key)
   live_delete(storage, upload_key)
   live_delete(storage, merged_key)
+  // ── 9. 连接复用回归（0.1.10 起）：同一 S3Storage 连续请求不新建连接 ──
+  // 修复前每请求现拼 transport+client ⇒ 每请求新建连接池；修复后 moon-hutool 池进程级
+  // 共享，同 origin 连续请求复用一条线。计数靠 scripts/http_conn_proxy.mjs（计数代理
+  // 挡在 MinIO 前面）；无代理时本档照跑功能、跳过计数断言。
+  println("LIVE stage-11 连接复用开始")
+  let probe_key = "mldong-conn-reuse-probe-" + id.to_string()
+  let _ = storage.stat_object(probe_key) // 预热：确保共享池里有一条活线
+  let has_proxy = proxy_hello(storage.config.endpoint)
+  if has_proxy {
+    let c1 = proxy_count(storage.config.endpoint, "count")
+    for _ in 0..<3 {
+      assert_eq(storage.stat_object(probe_key), None)
+    }
+    let c2 = proxy_count(storage.config.endpoint, "count")
+    println(
+      "LIVE stage-11 accepts 增量=\{c2 - c1}（+1 是末次计数读自身的那条连接）",
+    )
+    assert_eq(c2 - c1, 1, msg="连接复用回归：连续 3 次 stat 不应新建连接")
+  } else {
+    for _ in 0..<3 {
+      assert_eq(storage.stat_object(probe_key), None)
+    }
+    println(
+      "LIVE stage-11 计数代理不在位（/__conns/hello 未命中）——复用功能档照跑，连接数未计数",
+    )
+  }
+  println("LIVE stage-11 完成")
 }

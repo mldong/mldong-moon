@@ -25,7 +25,7 @@ import {
   "moonbitstack/moonmysql@0.8.2",
   "moonbitlang/moonback@0.8.10",
   "mldong/moon-plugin-api@0.1.0",
-  "mldong/moon-hutool@0.1.9",
+  "mldong/moon-hutool@0.1.10",
   "oboard/redis@0.2.3",
   "moonbitlang/async@0.22.7",
   "moonbitstack/mooncrypt@0.4.9",

@@ -23,6 +23,7 @@ import {
 import {
   "moonbitlang/async",
   "moonbitlang/core/ref" @ref,
+  "moonbitlang/core/encoding/utf8" @utf8,
   "mldong/moon-token/style" @style,
   "mldong/moon-token-store/memory" @mem,
 } for "wbtest"

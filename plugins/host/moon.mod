@@ -16,7 +16,7 @@ import {
   "mldong/moon-core@0.1.0",
   "mldong/moon-plugin-api@0.1.0",
   "mldong/moon-sys@0.1.0",
-  "mldong/moon-hutool@0.1.9",
+  "mldong/moon-hutool@0.1.10",
   "moonbitlang/async@0.22.7",
   "moonbitstack/moondb@0.3.2",
 
