@@ -143,7 +143,7 @@ pub impl[R : @dao.FileInfoDao, S : FileStorage] FileInfoService for FileInfoServ
     ext: if ext.is_empty() { None } else { Some(ext) },
     content_type: if content_type.is_empty() { None } else { Some(content_type) },
     // 端口没有 Platform()（本栈只有 local 一个实现）；将来接云后端时随端口扩
-    platform: Some("local"),
+    platform: Some(self.storage.platform_name()),
     th_url: None,
     th_filename: None,
     th_size: None,

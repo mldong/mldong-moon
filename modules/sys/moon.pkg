@@ -12,4 +12,5 @@ import {
   "mldong/moon-sys/controller" @ctrl,
   "mldong/moon-sys/enums" @enums,
   "moonbitlang/moonback" @mb,
+  "moonbitlang/core/env" @env,
 }

@@ -73,6 +73,12 @@ priv struct FakeDirectStorage {
 }
 
 ///|
+impl FileStorage for FakeDirectStorage with fn platform_name(self) -> String {
+  let _ = self
+  "minio"
+}
+
+///|
 impl FileStorage for FakeDirectStorage with fn is_support_multipart(self) -> Bool {
   let _ = self
   true
@@ -121,7 +127,7 @@ impl FileStorage for FakeDirectStorage with fn initiate_multipart(self, _object)
 }
 
 ///|
-impl FileStorage for FakeDirectStorage with fn put_part(self, _upload_id, _part_number, _content) {
+impl FileStorage for FakeDirectStorage with fn put_part(self, _upload_id, _object, _part_number, _content) {
   let _ = self
   ()
 }
@@ -133,7 +139,7 @@ impl FileStorage for FakeDirectStorage with fn merge_parts(self, _upload_id, _ob
 }
 
 ///|
-impl FileStorage for FakeDirectStorage with fn discard_parts(self, _upload_id) {
+impl FileStorage for FakeDirectStorage with fn discard_parts(self, _upload_id, _object) {
   let _ = self
   ()
 }
@@ -251,8 +257,8 @@ fn err_text_of(e : @core.MldongError) -> String {
 
 ///|
 /// complete 的出口折成串：成功 "ok|url"，失败 "code|msg"
-async fn du_complete_text(
-  svc : FileInfoServiceImpl[FakeFileInfoDao, FakeDirectStorage],
+async fn[S : FileStorage] du_complete_text(
+  svc : FileInfoServiceImpl[FakeFileInfoDao, S],
   ctx : @core.Ctx,
   id : Int64,
 ) -> String {
@@ -266,8 +272,8 @@ async fn du_complete_text(
 
 ///|
 /// abort 的出口折成串：成功 "ok"，失败 "code|msg"
-async fn du_abort_text(
-  svc : FileInfoServiceImpl[FakeFileInfoDao, FakeDirectStorage],
+async fn[S : FileStorage] du_abort_text(
+  svc : FileInfoServiceImpl[FakeFileInfoDao, S],
   ctx : @core.Ctx,
   id : Int64,
 ) -> String {
@@ -382,7 +388,7 @@ async test "DU-S3 initiate：正向行形状与凭证原料" {
   assert_eq(row.base_path, Some("wb-root/" + ym))
   assert_eq(row.ext, Some("apk"))
   assert_eq(row.content_type, Some("application/vnd.android.package-archive"))
-  assert_eq(row.platform, Some("local"))
+  assert_eq(row.platform, Some("minio"), msg="platform 应取存储端口自报的平台名")
   assert_eq(row.object_type, Some("default"))
   assert_eq(row.create_user, Some(1001L))
   assert_eq(

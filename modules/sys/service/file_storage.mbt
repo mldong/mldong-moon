@@ -52,6 +52,8 @@ pub const DIRECT_UPLOAD_DEFAULT_EXPIRES : Int = 900
 ///|
 /// 存储后端端口。`is_support_multipart`/`plan_object` 是纯计算，其余异步（云后端要发网络请求）。
 pub(open) trait FileStorage {
+  /// 平台名（落 sys_file_info.platform：local / minio / s3 …）
+  fn platform_name(Self) -> String
   /// 是否支持手动分片（boot2 `isSupportMultipart()` 同位；不支持时 initiate 直接业务失败）
   fn is_support_multipart(Self) -> Bool
   /// 规划对象位置（不碰存储；object id 自生成）
@@ -80,10 +82,12 @@ pub(open) trait FileStorage {
   async fn remove_object(Self, object : StoredObject) -> Unit raise @core.MldongError
   /// 开启分片会话并返回 uploadId（本地＝自生成；s3＝CreateMultipartUpload 的会话号）
   async fn initiate_multipart(Self, object : StoredObject) -> String raise @core.MldongError
-  /// 落一枚分片（序号从 1 起；同序号重复到达＝覆盖，不追加出两份）
+  /// 落一枚分片（序号从 1 起；同序号重复到达＝覆盖，不追加出两份）。
+  /// object 是会话归属的对象坐标：local 用不上，s3 的 UploadPart 必须拿 key 拼请求
   async fn put_part(
     Self,
     upload_id : String,
+    object : StoredObject,
     part_number : Int,
     content : Bytes,
   ) -> Unit raise @core.MldongError
@@ -96,8 +100,9 @@ pub(open) trait FileStorage {
     object : StoredObject,
     part_numbers : Array[Int],
   ) -> Int64 raise @core.MldongError
-  /// 清掉该会话的暂存残留（取消分片、或合并成功后收尾；不存在即静默）
-  async fn discard_parts(Self, upload_id : String) -> Unit raise @core.MldongError
+  /// 清掉该会话的暂存残留（取消分片、或合并成功后收尾；不存在即静默）。
+  /// object 同上：s3 的 AbortMultipartUpload 需要对象 key 定位会话
+  async fn discard_parts(Self, upload_id : String, object : StoredObject) -> Unit raise @core.MldongError
   /// 对象对外访问地址（key → url；直传 complete 回填用）
   fn object_url(Self, object_key : String) -> String
   /// 生成客户端直传凭证（2026-12-20 直传立案 §3.1/§3.5）：local 等不支持直传的后端
@@ -180,6 +185,12 @@ fn part_name(part_number : Int) -> String {
     i = i + 1
   }
   "part_" + zeros + text
+}
+
+///|
+pub impl FileStorage for LocalStorage with fn platform_name(self) -> String {
+  let _ = self
+  "local"
 }
 
 ///|
@@ -267,7 +278,9 @@ pub impl FileStorage for LocalStorage with fn initiate_multipart(self, _object) 
 }
 
 ///|
-pub impl FileStorage for LocalStorage with fn put_part(self, upload_id, part_number, content) {
+pub impl FileStorage for LocalStorage with fn put_part(self, upload_id, object, part_number, content) {
+  // object 本地用不上（分片目录按 upload_id 定位），留着与 s3 后端同形
+  let _ = object
   let dir = multipart_dir(self.root, upload_id)
   fs_mkdir(dir)
   // append=false ⇒ CreateOrTruncate，同序号重写天然是覆盖；
@@ -311,7 +324,9 @@ pub impl FileStorage for LocalStorage with fn merge_parts(self, upload_id, objec
 }
 
 ///|
-pub impl FileStorage for LocalStorage with fn discard_parts(self, upload_id) {
+pub impl FileStorage for LocalStorage with fn discard_parts(self, upload_id, object) {
+  // 同上：object 本地用不上，留着与 s3 后端同形
+  let _ = object
   // 幂等清理：目录已被合并清掉/从未建起都算成功
   fs_rmtree_if_exists(multipart_dir(self.root, upload_id))
 }

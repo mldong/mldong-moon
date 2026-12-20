@@ -29,4 +29,7 @@ import {
   "oboard/redis@0.2.3",
   "moonbitlang/async@0.22.7",
   "moonbitstack/mooncrypt@0.4.9",
+  "mldong/moon-file-storage-s3@0.1.14",
+  "mldong/moon-file-storage@0.1.16",
+  "mldong/moon-s3@0.1.5",
 }

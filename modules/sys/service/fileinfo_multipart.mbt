@@ -103,7 +103,7 @@ pub impl[R : @dao.FileInfoDao, S : FileStorage] FileInfoService for FileInfoServ
     path: Some(object.path),
     ext: if object.ext.is_empty() { None } else { Some(object.ext) },
     content_type: if content_type.is_empty() { None } else { Some(content_type) },
-    platform: Some("local"),
+    platform: Some(self.storage.platform_name()),
     th_url: None,
     th_filename: None,
     th_size: None,
@@ -137,7 +137,7 @@ pub impl[R : @dao.FileInfoDao, S : FileStorage] FileInfoService for FileInfoServ
     Some(v) => v
     None => raise @core.MldongError::InvalidParam("未找到上传ID")
   }
-  self.storage.put_part(upload_id, part_number, content)
+  self.storage.put_part(upload_id, stored_of_row(d), part_number, content)
   // 台账只在"这枚序号之前没记过"时改行：重写同一枚时盘已覆盖，清单不该长出两条
   let parts = multipart_parts(d.attr)
   let mut seen = false
@@ -176,7 +176,7 @@ pub impl[R : @dao.FileInfoDao, S : FileStorage] FileInfoService for FileInfoServ
     raise @core.MldongError::Business("没有可合并的分片，请先上传分片")
   }
   let merged = self.storage.merge_parts(upload_id, stored_of_row(d), parts)
-  self.storage.discard_parts(upload_id)
+  self.storage.discard_parts(upload_id, stored_of_row(d))
   // 回写**真实字节数**（initiate 落的是客户端声明值，不可信），size_info 同批改
   let up : @entity.FileInfo = {
     ..d,
@@ -198,7 +198,7 @@ pub impl[R : @dao.FileInfoDao, S : FileStorage] FileInfoService for FileInfoServ
   let d = must_find_file_info(self.dao, file_info_id)
   match multipart_upload_id(d.attr) {
     Some(upload_id) => {
-      self.storage.discard_parts(upload_id)
+      self.storage.discard_parts(upload_id, stored_of_row(d))
       // 已合并过再取消的极端顺序：最终文件也清掉（remove_object 对不存在的文件静默）
       self.storage.remove_object(stored_of_row(d))
     }

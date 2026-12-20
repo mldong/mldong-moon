@@ -126,17 +126,37 @@ pub fn[S : @port.TokenStore, P : @port.PermissionProvider] install(
     @ctrl.register_message(ctx, message_svc, g) catch {
       e => abort("sys 模块 message 路由注册失败: \{e}")
     }
-    // fileInfo —— cmd/gen 生成 + upload/getFileInfoByIds 二次开发（本地盘直写）
-    // storage＝FileStorage 端口注入点：首版本地盘（LocalStorage），将来接 MinIO/S3
-    // 只换这里的实现，sys_file_info 台账与四个分片端点都不动
-    let fileinfo_svc = @svc.FileInfoServiceImpl::{
-      dao: @repo.FileInfoRepository::make(config),
-      storage: @svc.LocalStorage::make(@svc.upload_base_path()),
-    }
-    // 外部预览（2026-12-05 案卷 §3.2）吃三件系统参数，读链走 holder（env 优先 → sys_config → 空串）：
-    // 控制器不握 holder 类型，和 captcha_flag_of 同一姿势由装配处注入闭包
-    @ctrl.register_fileinfo(ctx, fileinfo_svc, g, fn(code) { holder.get(code, "") }) catch {
-      e => abort("sys 模块 fileInfo 路由注册失败: \{e}")
+    // fileInfo —— cmd/gen 生成 + upload/getFileInfoByIds 二次开发
+    // storage＝FileStorage 端口注入点：默认 local（LocalStorage 本地盘直写）；切对象存储只换这里——
+    // MLDONG_STORAGE_PLATFORM=s3|minio + MLDONG_S3_*（moon-file-storage-s3 适配 mldong/moon-s3 SDK）。
+    // 台账、分片四件套与直传三端点零改动；直传在 S3 后端上真兑现（预签名 PUT → stat → 回填）
+    let fileinfo_storage_s3 = @env.get_env_var("MLDONG_STORAGE_PLATFORM") is Some(v) &&
+      (v.trim().to_owned().to_lower() == "s3" || v.trim().to_owned().to_lower() == "minio")
+    // 两条装配路各自 concrete 类型（register_fileinfo 对 service 泛型），runtime 二选一
+    if fileinfo_storage_s3 {
+      @ctrl.register_fileinfo(
+        ctx,
+        @svc.FileInfoServiceImpl::{
+          dao: @repo.FileInfoRepository::make(config),
+          storage: @svc.S3Storage::make(@svc.S3StorageConfig::from_env()),
+        },
+        g,
+        fn(code) { holder.get(code, "") },
+      ) catch {
+        e => abort("sys 模块 fileInfo 路由注册失败: \{e}")
+      }
+    } else {
+      @ctrl.register_fileinfo(
+        ctx,
+        @svc.FileInfoServiceImpl::{
+          dao: @repo.FileInfoRepository::make(config),
+          storage: @svc.LocalStorage::make(@svc.upload_base_path()),
+        },
+        g,
+        fn(code) { holder.get(code, "") },
+      ) catch {
+        e => abort("sys 模块 fileInfo 路由注册失败: \{e}")
+      }
     }
     // lowcode —— 通用下拉 /{module}/{table}/select + /lowCode 动态表网关
     // （仅登录无权限码；controller 直用 GenericDao——纯基础设施无业务语义）

@@ -158,7 +158,7 @@ pub impl[R : @dao.FileInfoDao, S : FileStorage] FileInfoService for FileInfoServ
     path: Some(object.path),
     ext: if ext.is_empty() { None } else { Some(ext) },
     content_type: if content_type.is_empty() { None } else { Some(content_type) },
-    platform: Some("local"),
+    platform: Some(self.storage.platform_name()),
     th_url: None,
     th_filename: None,
     th_size: None,

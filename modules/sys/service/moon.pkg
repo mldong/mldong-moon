@@ -13,6 +13,10 @@ import {
   "mldong/moon-sys/dao" @dao,
   "mldong/moon-sys/dto" @dto,
   "mldong/moon-sys/enums" @enums,
+  "mldong/moon-file-storage/model" @fsmodel,
+  "mldong/moon-file-storage-s3/s3" @fs3,
+  "mldong/moon-s3/s3" @s3sdk,
+  "mldong/moon-hutool/http" @transport,
   "oboard/redis" @redis
 }
 
