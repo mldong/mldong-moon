@@ -26,3 +26,8 @@ import {
   "moonbitstack/mooncrypt/mac/hmac" @hmac,
   "moonbitstack/mooncrypt/spec" @spec,
 }
+
+import {
+  "mldong/moon-token/style" @style,
+  "mldong/moon-token-store/memory" @mem,
+} for "wbtest"

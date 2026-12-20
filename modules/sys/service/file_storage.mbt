@@ -27,12 +27,42 @@ pub(all) struct StoredObject {
 }
 
 ///|
+/// 客户端直传凭证（契约 2026-12-20 直传立案 §3.1 六键；fileInfoId/objectKey 由 service 拼全八键）。
+/// uploadHeaders/uploadFields 空表必须序列化成 `{}` 而不是 null；
+/// **不得携带 AK/SK 或 Authorization**（那是可复用的全局密钥，不是限对象限 TTL 的凭证）。
+pub(all) struct DirectUploadCredential {
+  /// 上传方法：PUT 或 POST（v1 S3 兼容实现默认 PUT）
+  upload_method : String
+  /// 客户端可达的直传地址（含签名）
+  upload_url : String
+  /// 直传需携带的请求头（至少 Content-Type）
+  upload_headers : Map[String, String]
+  /// POST 表单字段（PUT 恒为空表）
+  upload_fields : Map[String, String]
+  /// POST 表单的文件字段名
+  file_field_name : String
+  /// 凭证有效期（秒）
+  expires_in : Int
+}
+
+///|
+/// 直传凭证默认有效期（秒，契约 2026-12-20 §3.1 默认 TTL 900；后端返回 <=0 时 service 回落本值）
+pub const DIRECT_UPLOAD_DEFAULT_EXPIRES : Int = 900
+
+///|
 /// 存储后端端口。`is_support_multipart`/`plan_object` 是纯计算，其余异步（云后端要发网络请求）。
 pub(open) trait FileStorage {
   /// 是否支持手动分片（boot2 `isSupportMultipart()` 同位；不支持时 initiate 直接业务失败）
   fn is_support_multipart(Self) -> Bool
-  /// 规划对象位置（不碰存储）
+  /// 规划对象位置（不碰存储；object id 自生成）
   fn plan_object(Self, original_filename : String, ym : String) -> StoredObject
+  /// 规划**指定对象 id** 的位置（直传用：fileInfoId 即对象 id，key 形状 {yyyyMM}/{fileInfoId}.{ext}）
+  fn plan_object_with_id(
+    Self,
+    object_id : String,
+    original_filename : String,
+    ym : String,
+  ) -> StoredObject
   /// 整对象写入（普通上传）
   async fn put_object(Self, object : StoredObject, content : Bytes) -> Unit raise @core.MldongError
   /// 按区间读回对象（受控下载用，2026-12-04 案卷 §4）：调用方从 0 起循环取，
@@ -68,6 +98,19 @@ pub(open) trait FileStorage {
   ) -> Int64 raise @core.MldongError
   /// 清掉该会话的暂存残留（取消分片、或合并成功后收尾；不存在即静默）
   async fn discard_parts(Self, upload_id : String) -> Unit raise @core.MldongError
+  /// 对象对外访问地址（key → url；直传 complete 回填用）
+  fn object_url(Self, object_key : String) -> String
+  /// 生成客户端直传凭证（2026-12-20 直传立案 §3.1/§3.5）：local 等不支持直传的后端
+  /// 一律 raise 统一业务失败「当前存储平台不支持直传」；响应不得携带 AK/SK
+  async fn presign_upload(
+    Self,
+    object_key : String,
+    content_type : String,
+    expires_seconds : Int,
+  ) -> DirectUploadCredential raise @core.MldongError
+  /// 对象实际字节数（直传 complete 的存在与大小校验用）；不存在/越界一律返回 None
+  /// （service 译成「直传文件不存在」——Option 比专设错误类型少一层转档，端口无第二错误面）
+  async fn stat_object(Self, object_key : String) -> Int64? raise @core.MldongError
 }
 
 ///|
@@ -147,8 +190,14 @@ pub impl FileStorage for LocalStorage with fn is_support_multipart(self) -> Bool
 
 ///|
 pub impl FileStorage for LocalStorage with fn plan_object(self, original_filename, ym) {
+  self.plan_object_with_id(@core.next_id().to_string(), original_filename, ym)
+}
+
+///|
+/// 直传的规划入口：object id 由调用方（service 用 fileInfoId）给定，
+/// key 形状 {yyyyMM}/{fileInfoId}.{ext} 与既有 upload/分片同规则
+pub impl FileStorage for LocalStorage with fn plan_object_with_id(self, object_id, original_filename, ym) {
   let ext = filename_ext(original_filename)
-  let object_id = @core.next_id().to_string()
   let stored = object_id + (if ext.is_empty() { "" } else { "." + ext })
   {
     object_id,
@@ -268,9 +317,46 @@ pub impl FileStorage for LocalStorage with fn discard_parts(self, upload_id) {
 }
 
 ///|
+/// 对象对外访问地址：{url_prefix}/{key}（首斜杠剥掉——key 按本栈形状不带头，但直传/回查面可能带）
+pub impl FileStorage for LocalStorage with fn object_url(self, object_key) {
+  let key = if object_key.has_prefix("/") { object_key[1:].to_owned() } else { object_key }
+  self.url_prefix + "/" + key
+}
+
+///|
+/// 本地盘没有"客户端直传对象存储"语义，统一业务失败「当前存储平台不支持直传」
+/// （契约 2026-12-20 §3.5：local 不伪造直传，也不预先生成凭证）
+pub impl FileStorage for LocalStorage with fn presign_upload(self, _object_key, _content_type, _expires_seconds) {
+  let _ = self
+  raise @core.MldongError::InvalidParam("当前存储平台不支持直传")
+}
+
+///|
+/// 本地 stat：路径越界（`..` 段）/文件不存在/目录一律 None（与读侧 local_object_path 同族闸，
+/// 对外不吐存储路径；service 译成「直传文件不存在」）
+pub impl FileStorage for LocalStorage with fn stat_object(self, object_key) {
+  let path = local_object_path(self.root, object_key) catch {
+    _ => return None
+  }
+  let file = @fs.open(path, mode=ReadOnly) catch {
+    _ => return None
+  }
+  let size = file.size() catch {
+    e => {
+      let _ = file.close()
+      ignore(e)
+      return None
+    }
+  }
+  let _ = file.close()
+  Some(size)
+}
+
+///|
 pub extend LocalStorage with FileStorage::{
   is_support_multipart,
   plan_object,
+  plan_object_with_id,
   put_object,
   read_object,
   remove_object,
@@ -278,6 +364,9 @@ pub extend LocalStorage with FileStorage::{
   put_part,
   merge_parts,
   discard_parts,
+  object_url,
+  presign_upload,
+  stat_object,
 }
 
 ///|

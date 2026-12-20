@@ -19,6 +19,28 @@ pub fn fileinfo_policy() -> @guard.RoutePolicy {
 }
 
 ///|
+/// 仅登录态文件口清单（2026-12-20 直传立案 §3.4）：与 upload 同档＝**不挂权限码、不豁免**。
+/// main 已 `by_convention=false`，未列 rule / 未 exempt 的端点 resolve 即 LoginOnly——
+/// 但"未覆盖即登录"是兜底语义，不能拿它当分类依据：三条直传新端点在这里**显式登记**，
+/// 新增 /sys/fileInfo 路由必须落进本清单 / perm_code 三类 rule / preview 豁免三处之一，
+/// 漏登记由路由分类穷尽守卫（fileinfo_route_policy_wbtest.mbt）拦红。
+pub fn fileinfo_login_only_paths() -> Array[String] {
+  [
+    "/sys/fileInfo/upload",
+    "/sys/fileInfo/download",
+    "/sys/fileInfo/getFileInfoByIds",
+    "/sys/fileInfo/initiateMultipartUpload",
+    "/sys/fileInfo/uploadPart",
+    "/sys/fileInfo/completeMultipartUpload",
+    "/sys/fileInfo/abortMultipartUpload",
+    "/sys/fileInfo/previewLink",
+    "/sys/fileInfo/initiateDirectUpload",
+    "/sys/fileInfo/completeDirectUpload",
+    "/sys/fileInfo/abortDirectUpload",
+  ]
+}
+
+///|
 pub fn[S : @port.TokenStore, P : @port.PermissionProvider, T : @svc.FileInfoService] register_fileinfo(
   ctx : @mb.ModuleContext,
   svc : T,
@@ -252,6 +274,39 @@ pub fn[S : @port.TokenStore, P : @port.PermissionProvider, T : @svc.FileInfoServ
     svc.abort_multipart(ctx, need_file_info_id(@web.json_body(request)))
     @core.ok_empty()
   })
+  // ── 对象存储客户端直传三端点（契约 2026-12-20 直传立案 §3）──
+  // 鉴权与 upload 同档＝仅登录、无权限码（main 已关推导；三条路径显式登记在
+  // fileinfo_login_only_paths()）。本栈仅 local：initiate 统一业务失败
+  // 「当前存储平台不支持直传」且不落行；complete/abort 的会话判定全量实现（换 S3 即生效）。
+  // objectType 走与 upload/分片同一条边界闸 normalize_object_type（非法 99999999 拒绝）。
+  let initiate_direct_handler : @mb.Handler = @web.wrap(async fn(request) -> Json raise @core.MldongError {
+    let ctx = @web.ctx_of(request)
+    let body = @web.json_body(request)
+    let initiated = svc.initiate_direct_upload(
+      ctx,
+      direct_filename_of(body),
+      direct_content_type_of(body),
+      direct_size_of(body),
+      normalize_object_type(@core.text_or(body, "objectType", "")),
+    )
+    @core.ok_data(direct_credential_json(initiated))
+  })
+  let complete_direct_handler : @mb.Handler = @web.wrap(async fn(request) -> Json raise @core.MldongError {
+    let ctx = @web.ctx_of(request)
+    let d = svc.complete_direct_upload(ctx, need_file_info_id(@web.json_body(request)))
+    let out : Json = {
+      // 出口三键与 upload/completeMultipartUpload 同形（fullUrl 与 url 同值，moon 无域名配置）
+      "fullUrl": Json::string(d.url),
+      "url": Json::string(d.url),
+      "fileInfoId": Json::string(d.id.to_string()),
+    }
+    @core.ok_data(out)
+  })
+  let abort_direct_handler : @mb.Handler = @web.wrap(async fn(request) -> Json raise @core.MldongError {
+    let ctx = @web.ctx_of(request)
+    svc.abort_direct_upload(ctx, need_file_info_id(@web.json_body(request)))
+    @core.ok_empty()
+  })
   // 外部预览签发（POST /sys/fileInfo/previewLink，2026-12-05 案卷 §3.2）：鉴权档同
   // upload/download＝仅登录、无权限码（main 已关推导，未列进 policy rule 就是这个档）。
   // 三件配置任一为空＝功能关闭：回 externalPreviewUrl=null + expiresIn=0，**不是错误**——
@@ -421,6 +476,9 @@ pub fn[S : @port.TokenStore, P : @port.PermissionProvider, T : @svc.FileInfoServ
   g.post(ctx, "/sys/fileInfo/uploadPart", upload_part_handler)
   g.post(ctx, "/sys/fileInfo/completeMultipartUpload", complete_multipart_handler)
   g.post(ctx, "/sys/fileInfo/abortMultipartUpload", abort_multipart_handler)
+  g.post(ctx, "/sys/fileInfo/initiateDirectUpload", initiate_direct_handler)
+  g.post(ctx, "/sys/fileInfo/completeDirectUpload", complete_direct_handler)
+  g.post(ctx, "/sys/fileInfo/abortDirectUpload", abort_direct_handler)
   g.post(ctx, "/sys/fileInfo/previewLink", preview_link_handler)
   g.get(ctx, "/sys/fileInfo/preview/:token/:filename", preview_stream_handler)
 }
@@ -432,6 +490,80 @@ fn need_file_info_id(body : Json) -> Int64 raise @core.MldongError {
     Some(v) if v > 0L => v
     _ => raise @core.MldongError::InvalidParam("fileInfoId 不能为空")
   }
+}
+
+///|
+/// initiate 入参 originalFilename：trim 后非空（文案与 GoFrame 参考一致）
+fn direct_filename_of(body : Json) -> String raise @core.MldongError {
+  let name = @core.text_or(body, "originalFilename", "").trim().to_owned()
+  if name.is_empty() {
+    raise @core.MldongError::InvalidParam("请输入originalFilename")
+  }
+  name
+}
+
+///|
+/// initiate 入参 contentType：缺省/空白回落 application/octet-stream（§3.1）
+fn direct_content_type_of(body : Json) -> String {
+  let ct = @core.text_or(body, "contentType", "").trim().to_owned()
+  if ct.is_empty() { "application/octet-stream" } else { ct }
+}
+
+///|
+/// initiate 入参 size：非负整数，兼容数字与数字字符串（§3.1，与既有分片入参一致）。
+/// 缺失/空串「请输入size」；非整数/负数「size 非法，必须为非负整数」——统一 99999999 出口。
+fn direct_size_of(body : Json) -> Int64 raise @core.MldongError {
+  match body {
+    { "size": Number(n, ..), .. } =>
+      if n >= 0.0 && n.to_int64() >= 0L {
+        n.to_int64()
+      } else {
+        raise @core.MldongError::InvalidParam("size 非法，必须为非负整数")
+      }
+    { "size": String(s), .. } => {
+      let text = s.trim()
+      if text.is_empty() {
+        raise @core.MldongError::InvalidParam("请输入size")
+      }
+      let v : Int64 = @string.parse_int64(text) catch {
+        _ => raise @core.MldongError::InvalidParam("size 非法，必须为非负整数")
+      }
+      if v < 0L {
+        raise @core.MldongError::InvalidParam("size 非法，必须为非负整数")
+      }
+      v
+    }
+    { "size": _, .. } => raise @core.MldongError::InvalidParam("size 非法，必须为非负整数")
+    _ => raise @core.MldongError::InvalidParam("请输入size")
+  }
+}
+
+///|
+/// 直传凭证响应（§3.1 固定八键；前端/CI 只认这套）：
+/// fileInfoId 一律字符串防 JS 精度丢失；uploadHeaders/uploadFields 恒为对象，
+/// 空表序列化成 `{}` 而不是 null——**不得出现 Authorization/AK/SK**。
+fn direct_credential_json(initiated : @svc.DirectUploadInitiated) -> Json {
+  let cred = initiated.credential
+  {
+    "fileInfoId": Json::string(initiated.file_info_id.to_string()),
+    "objectKey": Json::string(initiated.object_key),
+    "uploadMethod": Json::string(cred.upload_method),
+    "uploadUrl": Json::string(cred.upload_url),
+    "uploadHeaders": str_map_json(cred.upload_headers),
+    "uploadFields": str_map_json(cred.upload_fields),
+    "fileFieldName": Json::string(cred.file_field_name),
+    "expiresIn": Json::number(cred.expires_in.to_double()),
+  }
+}
+
+///|
+/// Map[String, String] → Json 对象（空表也是 `{}`，不能是 null）
+fn str_map_json(m : Map[String, String]) -> Json {
+  let out : Map[String, Json] = Map([])
+  for k, v in m {
+    out[k] = Json::string(v)
+  }
+  Json(out)
 }
 
 ///|

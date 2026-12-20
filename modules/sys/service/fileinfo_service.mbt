@@ -60,6 +60,23 @@ pub(open) trait FileInfoService {
   async fn complete_multipart(Self, @core.Ctx, Int64) -> @entity.FileInfo raise @core.MldongError
   /// 取消（boot2 abortMultipartUpload 同位）：清暂存 + 删台账行（契约"取消后删除记录与平台侧残留"）
   async fn abort_multipart(Self, @core.Ctx, Int64) -> Unit raise @core.MldongError
+  /// 申请对象存储直传凭证（2026-12-20 直传立案 §3.1）：**先签发凭证再落 pending 行**——
+  /// 不支持直传的平台（local）在落行前统一业务失败「当前存储平台不支持直传」，不留下行。
+  /// 实现体见 fileinfo_direct_upload.mbt
+  async fn initiate_direct_upload(
+    Self,
+    @core.Ctx,
+    original_filename : String,
+    content_type : String,
+    size : Int64,
+    object_type : String,
+  ) -> DirectUploadInitiated raise @core.MldongError
+  /// 完成直传登记（§3.2）：stat 校验对象存在与大小后回填行，返回与 upload 同形的行；
+  /// 不存在/非直传会话/非本用户统一「直传会话不存在」；已完成幂等（不重复写审计）
+  async fn complete_direct_upload(Self, @core.Ctx, Int64) -> @entity.FileInfo raise @core.MldongError
+  /// 取消直传（§3.3）：仅 pending 直传会话可取消——尽力删对象 + 删行；
+  /// 已完成行拒绝（「直传会话已完成，无法取消」），其余同 complete 的会话判定
+  async fn abort_direct_upload(Self, @core.Ctx, Int64) -> Unit raise @core.MldongError
 }
 
 ///|
@@ -257,6 +274,9 @@ pub extend FileInfoServiceImpl with FileInfoService::{
   upload_part,
   complete_multipart,
   abort_multipart,
+  initiate_direct_upload,
+  complete_direct_upload,
+  abort_direct_upload,
 }
 
 ///|
