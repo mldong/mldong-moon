@@ -38,6 +38,8 @@ pub fn[S : @port.TokenStore, P : @port.PermissionProvider] install(
     // 默认密码等系统参数从这读（env 优先），user service 经闭包注入不依赖 holder 类型
     let dept_dao = @repo.DeptRepository::make(config)
     let config_dao = @repo.ConfigRepository::make(config)
+    let role_dao = @repo.RoleRepository::make(config)
+    let post_dao = @repo.PostRepository::make(config)
     // holder 由 main 建实例传入（本模块只灌入/刷新）
     holder.load_items(config_dao.list_all().map(fn(c) { (c.code, c.content) }))
     let user_svc = @svc.UserServiceImpl::{
@@ -48,10 +50,19 @@ pub fn[S : @port.TokenStore, P : @port.PermissionProvider] install(
       pwd_enabled_of,
       pwd_config_of,
     }
-    @ctrl.register(ctx, user_svc, rbac_svc, g, auth, async fn() raise @core.MldongError { dept_dao.list_all() }) catch {
+    @ctrl.register(
+      ctx,
+      user_svc,
+      rbac_svc,
+      g,
+      auth,
+      async fn() raise @core.MldongError { dept_dao.list_all() },
+      async fn(id) raise @core.MldongError { post_dao.find_by_id(id) },
+      async fn(code) raise @core.MldongError { role_dao.find_by_code(code) },
+      fn() { holder.get(@core.HOME_PATH_CONFIG_KEY, "") },
+    ) catch {
       e => abort("sys 模块 user 路由注册失败: \{e}")
     }
-    let role_dao = @repo.RoleRepository::make(config)
     let role_svc = @svc.RoleServiceImpl::{ dao: role_dao }
     @ctrl.register_role(ctx, role_svc, g) catch {
       e => abort("sys 模块 role 路由注册失败: \{e}")
@@ -61,7 +72,6 @@ pub fn[S : @port.TokenStore, P : @port.PermissionProvider] install(
     @ctrl.register_dept(ctx, dept_svc, g) catch {
       e => abort("sys 模块 dept 路由注册失败: \{e}")
     }
-    let post_dao = @repo.PostRepository::make(config)
     let post_svc = @svc.PostServiceImpl::{ dao: post_dao }
     @ctrl.register_post(ctx, post_svc, g) catch {
       e => abort("sys 模块 post 路由注册失败: \{e}")

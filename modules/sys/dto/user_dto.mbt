@@ -258,9 +258,14 @@ pub fn parse_info(body : Json) -> UserSaveReq raise @core.MldongError {
 /// 口令状态三字段随带（关闭态 false/false/null，契约 §5.3.2 第 7 步）
 pub fn user_info_json(
   u : @entity.User,
-  roles : Array[String],
+  role_codes : Array[String],
+  role_names : Array[String],
   super_admin : Bool,
   dept_name : String?,
+  dept_code : String?,
+  post_name : String?,
+  post_code : String?,
+  home_path : String?,
   last_login_time : String?,
   must_change_pwd : Bool,
   pwd_expired : Bool,
@@ -270,12 +275,16 @@ pub fn user_info_json(
     Object(map) => map
     _ => abort("user_json 恒为 Object")
   }
-  let role_arr : Array[Json] = []
-  for r in roles {
-    role_arr.push(Json::string(r))
+  let code_arr : Array[Json] = []
+  for r in role_codes {
+    code_arr.push(Json::string(r))
   }
-  let _ = base.set("roleCodes", Json::array(role_arr))
-  let _ = base.set("roleNames", Json::array(role_arr))
+  let name_arr : Array[Json] = []
+  for r in role_names {
+    name_arr.push(Json::string(r))
+  }
+  let _ = base.set("roleCodes", Json::array(code_arr))
+  let _ = base.set("roleNames", Json::array(name_arr))
   let _ = base.set("superAdmin", Json::boolean(super_admin))
   let _ = base.set(
     "deptName",
@@ -284,6 +293,15 @@ pub fn user_info_json(
       None => Json::null()
     },
   )
+  let _ = base.set("deptCode", jstr(dept_code))
+  let _ = base.set("postName", jstr(post_name))
+  let _ = base.set("postCode", jstr(post_code))
+  match home_path {
+    Some(hp) => {
+      let _ = base.set("homePath", Json::string(hp))
+    }
+    None => ()
+  }
   let _ = base.set(
     "lastLoginTime",
     match last_login_time {

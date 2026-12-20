@@ -46,6 +46,12 @@ pub fn[S : @port.TokenStore, P : @port.PermissionProvider, T : @svc.UserService,
   auth : @app.TokenAuth[S, P],
   /// 部门全量取数闭包（getDeptUserTree 用；module 接线到 dept dao，user 侧零 dept dao 依赖）
   dept_list : async () -> Array[@entity.Dept] raise @core.MldongError,
+  /// 岗位按 id 查闭包（info 补 postCode/postName）
+  post_by_id : async (Int64) -> @entity.Post? raise @core.MldongError,
+  /// 角色按编码查闭包（info 补 roleNames：p.roles 是角色编码）
+  role_by_code : async (String) -> @entity.Role? raise @core.MldongError,
+  /// 登录默认首页配置读链（HOME_PATH_CONFIG，env 优先 → sys_config）
+  home_path_config_of : () -> String,
 ) -> Unit raise {
   // 添加用户
   let save_handler : @mb.Handler = @web.wrap(async fn(request) -> Json raise @core.MldongError {
@@ -177,18 +183,37 @@ pub fn[S : @port.TokenStore, P : @port.PermissionProvider, T : @svc.UserService,
       None => raise @core.MldongError::NotFound("登录主体非法: \{p.login_id}")
     }
     let u = svc.find_by_id(ctx, uid)
-    // deptName 实时补查（boot2 loginHandler.postLogin 同位；loginUser 里不常驻）
-    let dept_name : String? = match u.dept_id {
+    // deptName/deptCode 实时补查（boot2 loginHandler.postLogin 同位；loginUser 里不常驻）
+    let (dept_name, dept_code) : (String?, String?) = match u.dept_id {
       Some(dept_id) => {
-        let mut found : String? = None
+        let mut found_name : String? = None
+        let mut found_code : String? = None
         for d in dept_list() {
           if d.id == dept_id {
-            found = Some(d.name)
+            found_name = Some(d.name)
+            found_code = Some(d.code)
           }
         }
-        found
+        (found_name, found_code)
       }
-      None => None
+      None => (None, None)
+    }
+    // postName/postCode 实时补查
+    let (post_name, post_code) : (String?, String?) = match u.post_id {
+      Some(post_id) =>
+        match post_by_id(post_id) {
+          Some(p) => (Some(p.name), Some(p.code))
+          None => (None, None)
+        }
+      None => (None, None)
+    }
+    // roleNames：p.roles 是角色编码（rbac.role_codes），按编码查名称（不再复用编码数组）
+    let role_names : Array[String] = []
+    for rc in p.roles {
+      match role_by_code(rc) {
+        Some(r) => role_names.push(r.name)
+        None => ()
+      }
     }
     // lastLoginTime = 当前 token 的登录时刻（boot2 new Date(loginTimestamp) 同物）
     let current_token = @web.token_of(request)
@@ -213,9 +238,17 @@ pub fn[S : @port.TokenStore, P : @port.PermissionProvider, T : @svc.UserService,
       ext_fields.push(("playUserAccount", Json::string(player_account)))
     }
     let ext_map : Map[String, Json] = Map::from_iter(ext_fields.iter())
+    // 登录默认首页：按 HOME_PATH_CONFIG 规则（用户 > 岗位 > 部门 > 角色）派生
+    let home_path = @core.resolve_home_path(
+      u.user_name,
+      p.roles,
+      dept_code.unwrap_or(""),
+      post_code.unwrap_or(""),
+      home_path_config_of(),
+    )
     let data = @dto.user_info_json(
-      u, p.roles, p.super_admin, dept_name, last_login,
-      must_pwd, expired_pwd, warn_pwd,
+      u, p.roles, role_names, p.super_admin, dept_name, dept_code, post_name,
+      post_code, home_path, last_login, must_pwd, expired_pwd, warn_pwd,
     )
     match data {
       Json::Object(m) => {
