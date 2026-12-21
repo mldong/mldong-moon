@@ -104,6 +104,22 @@ moon-token 判定：**豁免 > 例外清单（显式 rule）> 推导（derive_pe
 非超管取登录主体权限码（appCode 取请求域）查 `sys:config:{slug}`（`slug = code` 小写后
 `'_'→'-'`），不含即 99990406。先例：`lowcode_controller.mbt` 的 `require_lowcode_perm`。
 
+### 4.6 匿名静态直链面（`GET /uploadfiles/*rest`）
+
+本栈唯一的"无凭证取字节"通道（hub 案卷 2026-12-21 vben5 站点信息配置 §4.2，全栈统一
+`/uploadfiles` 前缀 + 各栈自带匿名静态）：`controller/static_files.mbt` 的 `static_policy()`
+产出 `.exempt(STATIC_URL_PREFIX + "/**")`，`module.mbt` 的 `policy()` 聚合并进总策略。
+
+- 盘根＝写侧同一个 `@svc.upload_base_path()`（env `MLDONG_UPLOAD_PATH`，缺省 `./uploadfiles`）；
+  路由串与豁免串都从 `STATIC_URL_PREFIX` 单点派生，两侧不可能各写一份。
+- 豁免只覆盖 `/uploadfiles/**`：`/sys/fileInfo/*` 的登录态与权限码零变化
+  （`fileinfo_login_only_paths()` 与 preview 豁免都不动，`static_route_policy_wbtest.mbt`
+  把两件事一起钉住，含"漏登记豁免时静态键必须 NotLogin"的反向对照）。
+- 失败出口是**真 404** 而不是 200 信封（与 `/sys/fileInfo/preview/**` 同取舍）：这条通道喂
+  `<img>`/`<link>`，信封会被浏览器当图片解。目录、缺失、`..`/反斜杠/编码穿越/点开头段一律 404，
+  键闸见 `static_object_key`；存储侧 `local_object_path` 是第二层同族闸，但它只管越根、
+  不管点开头段——分片暂存 `.multipart/**` 落在豁免面内，"打不到"这件事只在键闸这一侧成立。
+
 ## 5. appCode 多应用机制
 
 对齐 boot2：登录头 `appCode`（缺省 `platform`）→ 会话级定死 → **菜单按 `app_code` 过滤**

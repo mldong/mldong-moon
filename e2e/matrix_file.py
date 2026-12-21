@@ -58,6 +58,15 @@ def dl_env(body,token=None):
     try: return st,h,json.loads(b.decode('utf-8','replace'))
     except Exception: return st,h,{'code':None,'msg':'<非 JSON 体 %d 字节>'%len(b)}
 
+def raw_get(path,token=None):
+    """静态直链走 GET，且要看清真状态码/头/字节：案卷 2026-12-21 §4.2 明写静态面
+    回真 HTTP 状态（404 就是 404），套 200 信封会让 <img> 把 JSON 当图片解"""
+    r=urllib.request.Request(B+path,method='GET')
+    if token: r.add_header('Authorization','Bearer '+token)
+    try:
+        with urllib.request.urlopen(r) as resp: return resp.status,dict(resp.headers),resp.read()
+    except urllib.error.HTTPError as e: return e.code,dict(e.headers),e.read()
+
 ok=0;bad=0
 def check(name,cond,detail=''):
     global ok,bad
@@ -270,5 +279,38 @@ wfid=(r.get('data') or {}).get('fileInfoId')
 check('F12 全空白回落 default 并 code=0', r['code']==0 and isinstance(wfid,str), str(r)[:110])
 r=post_json('/sys/fileInfo/remove',{'ids':[str(x) for x in (ofid,nfid,wfid) if x]},t)
 check('F13 清理 F 组台账行', r['code']==0, str(r)[:80])
+
+# ── G. 匿名静态直链 GET /uploadfiles/*rest（案卷 2026-12-21 §4.2 MoonBit 行，验收判据 5-5）──
+# 这条通道是本栈唯一"不需要 token 就能取回字节"的口：既要证明它通（G2/G3/G11），
+# 也要证明它只通"存在且合法"的键（G4~G10 一律真 404）。静态面不套 200 信封，
+# 所以判据看 HTTP 状态而不是 body 的 code。
+GFN='e2e_static_'+uuid.uuid4().hex[:8]+'.png'
+r=upload('/sys/fileInfo/upload',GFN,PNG,t,object_type='site',content_type='image/png')
+surl=(r.get('data') or {}).get('url') or ''
+sfid=(r.get('data') or {}).get('fileInfoId')
+check('G1 静态前置 upload(objectType=site) 出 /uploadfiles 直链',
+      r['code']==0 and surl.startswith('/uploadfiles/') and surl.endswith('.png'), str(r)[:110])
+st,h,b=raw_get(surl)
+ct=h.get('Content-Type') or h.get('content-type') or ''
+check('G2 无 token GET 直链 200 且逐字节一致', st==200 and b==PNG, 'st=%s len=%s'%(st,len(b)))
+check('G3 Content-Type 按扩展名给 image/png', ct=='image/png', ct)
+st,h,b=raw_get(surl,t)
+check('G4 带 token 打同一条直链仍 200（豁免面不吃凭证）', st==200 and b==PNG, 'st=%s'%st)
+sdir=surl.rsplit('/',1)[0] if '/' in surl else '/uploadfiles'
+for label,p in [
+    ('G5 只到前缀','/uploadfiles'),
+    ('G6 目录段',sdir),
+    ('G7 相对穿越',sdir+'/../../../../../../windows/win.ini'),
+    ('G8 编码穿越',sdir+'/%2e%2e%2f%2e%2e%2fwindows/win.ini'),
+    ('G9 双重编码穿越',sdir+'/%252e%252e%252fsecret.txt'),
+    ('G10 反斜杠段',sdir+'%5c..%5cwin.ini'),
+    ('G11 点开头私有段','/uploadfiles/.multipart/1850000000000000000/part_00001'),
+    ('G12 尾斜杠空 rest','/uploadfiles/'),
+    ('G13 不存在的键',sdir+'/9999999999999999999.png'),
+]:
+    st2,_,b2=raw_get(p)
+    check(label+' → 真 404（不是 200 信封）', st2==404, 'st=%s body=%s'%(st2,str(b2)[:60]))
+r=post_json('/sys/fileInfo/remove',{'ids':[str(sfid)]},t)
+check('G14 清理静态测试件', r['code']==0, str(r)[:80])
 
 print('OK %d FAIL %d'%(ok,bad))

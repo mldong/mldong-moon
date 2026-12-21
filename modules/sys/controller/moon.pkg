@@ -30,4 +30,5 @@ import {
 import {
   "mldong/moon-token/style" @style,
   "mldong/moon-token-store/memory" @mem,
+  "moonbitlang/async/fs" @fs,
 } for "wbtest"

@@ -210,6 +210,12 @@ pub fn[S : @port.TokenStore, P : @port.PermissionProvider] install(
     @ctrl.register_timer(ctx, g)
     // sse —— 站内信实时推送面（流式 + 心跳；仅登录无权限码，boot2 同位）
     @ctrl.register_sse(ctx, g)
+    // 匿名静态直链（hub 案卷 2026-12-21 §4.2）：`GET /uploadfiles/*rest` 读本盘
+    // MLDONG_UPLOAD_PATH（缺省 ./uploadfiles）——与 fileInfo 的写侧同一个根。
+    // s3|minio 后端下 url 指向 bucket domain，不经过这条路由，本地盘查不到即 404。
+    @ctrl.register_static_files(ctx, @svc.upload_base_path(), g) catch {
+      e => abort("sys 模块 uploadfiles 静态路由注册失败: \{e}")
+    }
     let dict_item_svc = @svc.DictItemServiceImpl::{
       dao: dict_item_dao,
       dict_exists: async fn(dict_id) raise @core.MldongError {
@@ -265,6 +271,8 @@ pub fn policy() -> @guard.RoutePolicy {
     @ctrl.taskexecutionhistory_policy(),
     @ctrl.timer_policy(),
     @ctrl.sso_policy(),
+    // 静态直链豁免面（唯一一条匿名静态片；fileinfo 的 preview 豁免不在这、也不该动）
+    @ctrl.static_policy(),
   ]
   let mut p = @guard.RoutePolicy::new()
   for f in fragments {

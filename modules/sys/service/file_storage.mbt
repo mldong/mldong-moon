@@ -133,7 +133,8 @@ pub fn LocalStorage::make(root : String) -> LocalStorage {
 
 ///|
 fn multipart_dir(root : String, upload_id : String) -> String {
-  // 点开头目录＝不属于任何对外对象，url 打不到（对外只暴露 /uploadfiles/yyyyMM/*）
+  // 点开头目录＝不属于任何对外对象：本模块的读侧闸只管越根，挡它的是静态面的键闸
+  // （controller/static_files.mbt `static_object_key` 拒点开头段）
   root + "/.multipart/" + upload_id
 }
 
@@ -235,13 +236,23 @@ pub impl FileStorage for LocalStorage with fn remove_object(self, object) {
 
 ///|
 /// 分块读对象：先按 size 夹住请求长度（越过 EOF 回空块＝读结束信号），
-/// 打不开/读不动一律归一成「文件不存在」——存储路径与底层错误串不外泄给客户端。
+/// 打不开/非常规文件/读不动一律归一成「文件不存在」——存储路径与底层错误串不外泄给客户端。
 pub impl FileStorage for LocalStorage with fn read_object(self, object_key, offset, length) {
   let path = local_object_path(self.root, object_key)
   let file = try {
     @fs.open(path, mode=ReadOnly)
   } catch {
     _ => raise @core.MldongError::InvalidParam("文件不存在")
+  }
+  // 目录得在这儿判：posix/wasm 档 `open(dir, ReadOnly)` 不报错且 size 给 0，
+  // 只靠下面 size 失败兜不住——不判 kind 就会把目录读成"零字节文件"回 200 空体
+  // （静态直链要求目录 404，案卷 2026-12-21 §4.2 MoonBit 行）
+  match file.kind() {
+    @fs.Regular => ()
+    _ => {
+      let _ = file.close()
+      raise @core.MldongError::InvalidParam("文件不存在")
+    }
   }
   let size = file.size() catch {
     _ => {
