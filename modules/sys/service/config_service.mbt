@@ -7,6 +7,10 @@ pub(open) trait ConfigService {
   async fn update(Self, @core.Ctx, @dto.ConfigSaveReq) -> Unit raise @core.MldongError
   async fn remove_by_ids(Self, @core.Ctx, Array[Int64]) -> Unit raise @core.MldongError
   async fn find_by_id(Self, @core.Ctx, Int64) -> @entity.Config raise @core.MldongError
+  /// 按唯一编码查未删除行（单配置端点 UC-0117；不存在 raise NotFound「配置不存在」）
+  async fn find_by_code(Self, @core.Ctx, String) -> @entity.Config raise @core.MldongError
+  /// 单配置更新（UC-0117）：只改已有行 content 并热更新 holder；不存在 raise NotFound「配置不存在」
+  async fn update_single_content(Self, @core.Ctx, String, String?) -> Unit raise @core.MldongError
   async fn page(Self, @core.Ctx, @dto.ConfigPageReq) -> (Int, Array[@entity.Config]) raise @core.MldongError
 }
 
@@ -105,6 +109,45 @@ pub impl[R : @dao.ConfigDao] ConfigService for ConfigServiceImpl[R] with fn find
 }
 
 ///|
+pub impl[R : @dao.ConfigDao] ConfigService for ConfigServiceImpl[R] with fn find_by_code(
+  self,
+  _ctx,
+  code,
+) {
+  match self.dao.find_by_code(code) {
+    Some(d) => d
+    None => raise @core.MldongError::NotFound("配置不存在")
+  }
+}
+
+///|
+/// 单配置更新（UC-0117，对齐 Java ConfigServiceImpl.updateSingleContent）：
+/// 先按 code 取整行再只改 content——不能构造缺 name/code 的部分 Config 调 dao.update
+/// （config_table.update_cols 里 name/code/group_code 恒写 S(...)，缺省会清空那些列）。
+/// 缺失行直接 NotFound「配置不存在」，不新建；审计字段（update_time/update_user）与
+/// 既有 update 同口径；holder.put 语义同 save/update（content 为 None/空串时忽略，
+/// 与既有写路一致；content 非空即刻热更新）。
+pub impl[R : @dao.ConfigDao] ConfigService for ConfigServiceImpl[R] with fn update_single_content(
+  self,
+  ctx,
+  code,
+  content,
+) {
+  let d = match self.dao.find_by_code(code) {
+    Some(d) => d
+    None => raise @core.MldongError::NotFound("配置不存在")
+  }
+  d.content = content
+  d.update_time = Some(@core.now_str())
+  d.update_user = ctx.user_id
+  match self.holder {
+    Some(h) => h.put(d.code, content)
+    None => ()
+  }
+  self.dao.update(d)
+}
+
+///|
 pub impl[R : @dao.ConfigDao] ConfigService for ConfigServiceImpl[R] with fn page(self, _ctx, req) {
   let w = @core.where_()
   let _ = w.append(req.m)
@@ -117,5 +160,7 @@ pub extend ConfigServiceImpl with ConfigService::{
   remove_by_ids,
   save,
   find_by_id,
+  find_by_code,
+  update_single_content,
   update,
 }

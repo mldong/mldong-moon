@@ -62,8 +62,11 @@ pub impl[R : @dao.UserDao, H : @dao.UserPwdHistoryDao] UserService for UserServi
     Some(_) => raise @core.MldongError::InvalidParam("用户名已存在: \{req.user_name}")
     None => ()
   }
-  // 密码机制对齐 boot2 save：不收用户自报密码，发默认密码（holder 可配）+ 8 位随机盐
-  let default_password = (self.default_password_of)()
+  // 密码机制对齐 boot2 save：显式传 password 则采用，未传/空串回落默认密码（holder 可配）+ 8 位随机盐
+  let raw_password = match req.password {
+    Some(p) if !p.is_empty() => p
+    _ => (self.default_password_of)()
+  }
   let salt = @core.random_salt()
   let u : @entity.User = {
     id: @core.next_id(),
@@ -71,7 +74,7 @@ pub impl[R : @dao.UserDao, H : @dao.UserPwdHistoryDao] UserService for UserServi
     real_name: req.real_name,
     nick_name: req.nick_name,
     avatar: None,
-    password: Some(@core.md5_hex(default_password + salt)),
+    password: Some(@core.md5_hex(raw_password + salt)),
     salt: Some(salt),
     // 口令安全三列：建号即写（对齐 ling-q-hub createBaseUser/C#）——开启后新建用户不误判“从未更换”
     pwd_update_time: Some(@core.now_str()),

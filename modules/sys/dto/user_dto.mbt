@@ -13,6 +13,7 @@ pub(all) struct UserSaveReq {
   sex : Int?
   dept_id : Int64?
   remark : String?
+  password : String?
 }
 
 ///|
@@ -28,6 +29,7 @@ let save_schema : @moon_zod.Schema = @moon_zod.object({
   "email": @moon_zod.string().max(32, msg="邮箱最多 32 位").optional(),
   "sex": @moon_zod.number().int().optional(),
   "remark": @moon_zod.string().max(255, msg="备注最多 255 位").optional(),
+  "password": @moon_zod.string().optional(),
 })
 
 ///|
@@ -44,6 +46,7 @@ fn req_of(data : Json) -> UserSaveReq {
     sex: @core.get_int(data, "sex"),
     dept_id: @core.get_i64(data, "deptId"),
     remark: @core.get_text(data, "remark"),
+    password: @core.get_text(data, "password"),
   }
 }
 

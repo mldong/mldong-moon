@@ -89,11 +89,20 @@ moon-token 判定：**豁免 > 例外清单（显式 rule）> 推导（derive_pe
 ### 4.4 失败响应
 
 `core-web/guard.mbt` 的 `on_error`：**HTTP 恒 200** + mldong 信封
-`{"code":99990403,"msg":<TokenError 原因>,"data":null}`（受保护端点 token 校验失败
-一律 99990403——boot2 NotLoginException→TOKEN_NOT_EXIST、goframe middleware 同码；无权限 boot2
-走 99990406 NO_RESOURCE_AUTH，本栈同 99990403（**决策维持不对齐**，见 base-contract §5；
-vben5 只按 code≠0 分支）；400→99990001 / 其余→99990000。
-99990401 只归登录端点「用户名或密码错误」）。前端按 code 区分跳登录还是报无权限。
+`{"code":<码>,"msg":<TokenError 原因>,"data":null}`（受保护端点 token 校验失败/未登录
+一律 99990403——boot2 NotLoginException→TOKEN_NOT_EXIST、goframe middleware 同码；无权限
+一律 99990406——boot2 NO_RESOURCE_AUTH 同码，契约 00-全局约定同口径；400→99990001 /
+其余→99990000。99990401 只归登录端点「用户名或密码错误」）。前端按 code 区分跳登录还是报无权限。
+
+### 4.5 仅登录 + 方法内动态判权（UC-0117 单配置端点）
+
+`/sys/config/singleDetail`、`/sys/config/singleUpdate` 的权限码随请求 `code` 动态派生
+（`sys:config:{slug}`），Guard 静态策略表达不了：路由层**仅登录、不挂静态权限码、不豁免**
+（`main` 已 `by_convention=false`，未列 rule / 未 exempt 即 `LoginOnly`；两条路径显式登记在
+`config_login_only_paths()`，路由分类穷举守卫钉死）。进 handler 后方法内按序处理：
+`code` 格式校验 `^[A-Z][A-Z0-9_]*$`（非法 99999999「配置编码格式不正确」）→ 超管放行 →
+非超管取登录主体权限码（appCode 取请求域）查 `sys:config:{slug}`（`slug = code` 小写后
+`'_'→'-'`），不含即 99990406。先例：`lowcode_controller.mbt` 的 `require_lowcode_perm`。
 
 ## 5. appCode 多应用机制
 
@@ -155,9 +164,9 @@ sys_user_role ──▶ sys_role (不过滤域) ──▶ sys_role_menu ──�
 |---|---|---|
 | A1 | 登录带 `appCode: app1` | `userId` = 纯用户 id（无 `@app1` 后缀） |
 | A2 | app1 会话打已授权端点 | 200（app1 码链生效） |
-| A3 | 不带 appCode 头登录 | = platform；无权限端点 99990403（HTTP 200） |
+| A3 | 不带 appCode 头登录 | = platform；无权限端点 99990406（HTTP 200） |
 | A4 | 超管 + 任意 appCode | 200（超管跨 app） |
-| A5 | 同用户先后登 app1/app2 | 两个 token 共存（app1 会话不被顶，app2 滤空 99990403） |
+| A5 | 同用户先后登 app1/app2 | 两个 token 共存（app1 会话不被顶，app2 滤空 99990406） |
 | A6 | 空 appCode 头 | = platform |
 | A7 | 头名大小写混写（`appcode:`） | 生效（HTTP 头名不区分大小写） |
 | A8 | 注销后旧 token | 99990403（HTTP 200） |
@@ -166,10 +175,10 @@ sys_user_role ──▶ sys_role (不过滤域) ──▶ sys_role_menu ──�
 
 | # | 用例 | 预期 |
 |---|---|---|
-| R1 | 无 sys:user:page 的用户打 page | 99990403（boot2=99990406，决策维持不对齐） |
+| R1 | 无 sys:user:page 的用户打 page | 99990406（boot2 NO_RESOURCE_AUTH 同码） |
 | R2 | SQL 授码后重登打 page | 200（码链生效） |
-| R3 | 同会话打未授权端点（sys:role:page） | 99990403（精确单码，不多授） |
-| R4 | 撤码后重登 | 99990403（撤销生效） |
+| R3 | 同会话打未授权端点（sys:role:page） | 99990406（精确单码，不多授） |
+| R4 | 撤码后重登 | 99990406（撤销生效） |
 
 **回归（4 例）**：login 200 且字段齐（token/refreshToken/userId）→ save/update/detail/grantRole/remove
 全 0 → 负向（非法 JSON/缺字段）99990001 → 未带 token 打受保护端点 99990403（HTTP 200）。
@@ -179,7 +188,7 @@ sys_user_role ──▶ sys_role (不过滤域) ──▶ sys_role_menu ──�
 
 **refreshToken（8 例，UC-0113）**：RR0 login 形状恰为 {token,refreshToken,userId} → RR1 rotate 出全新对 →
 RR2 新 access 打受保护端点 200 → RR3 旧 refresh 重放 99990410 → RR4 旧 access 99990403 →
-RR5 垃圾串 99990410 → RR6 rotate 延续 extra（platform 滤空仍 99990403、超管轮转后仍 code=0）→
+RR5 垃圾串 99990410 → RR6 rotate 延续 extra（platform 滤空仍 99990406、超管轮转后仍 code=0）→
 RR7 登出后其 refresh 联动失效 99990410（moon-token logout 单一漏斗内建）。
 
 ## 8. 已知 TODO

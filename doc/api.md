@@ -8,7 +8,7 @@
 | `/sys/getCaptchaOpenFlag` | 豁免 | `{flag: bool}`——`MOLE_CAPTCHA_OPEN` env 优先 → sys_config 表 → 默认 false（boot2 AuthController 同位） |
 | `/sys/refreshToken` | 豁免 | `{refreshToken}` → 全新 `{token, refreshToken, userId}`（全量轮转：旧 access+旧 refresh 同时失效；失败统一 `99990410` 不泄露原因） |
 | `/sys/logout` | 豁免 | 注销当前 token |
-| `/sys/user/save` | `sys:user:save` | 新增（用户名查重；不收密码，发默认密码 `123456` + 8 位随机盐，boot2 同机制；雪花 ID 全部字符串出入，防 JS 精度丢失） |
+| `/sys/user/save` | `sys:user:save` | 新增（用户名查重；显式传 `password` 则采用，未传/空串回落默认密码 `123456` + 8 位随机盐，boot2 同机制；雪花 ID 全部字符串出入，防 JS 精度丢失） |
 | `/sys/user/update` | `sys:user:update` | 修改（未传字段不覆盖，updateById 语义） |
 | `/sys/user/remove` | `sys:user:remove` | 逻辑删除 `{ids:[..]}` |
 | `/sys/user/detail` | `sys:user:detail` | 单个 `{id}` |
@@ -35,6 +35,8 @@
 | `/sys/user/getDeptUserTree` | `sys:user:getDeptUserTree` | 部门用户树（部门节点挂用户叶，boot2 DeptUserTreeVO 同形） |
 | `/sys/config/{save,remove,update,detail,page}` | `sys:config:*` | 系统配置 CRUD（**gen 生成** + code 唯一） |
 | `/sys/config/public` | 豁免 | 公开配置 `{code: content}` map（`PUBLIC%` 前缀且启用；登录页/版权等免登录读，boot2 同位） |
+| `/sys/config/singleDetail` | 仅登录（方法内判权） | 单配置详情（UC-0117 动态菜单 `single` 组件）：入参 `{code}` → `sys_config` 行 camelCase JSON（`id` 字符串，字段同 page 行）；路由层不挂静态权限码、不豁免（`config_login_only_paths()` 显式登记，匿名 99990403）；方法内先校验 `code` 格式 `^[A-Z][A-Z0-9_]*$`（非法 99999999「配置编码格式不正确」）再判权：超管放行，非超管要求权限码 `sys:config:{slug}`（`slug = code.toLowerCase().replace('_','-')`；无码 99990406）；按 `code` + `is_deleted=0` 查行，不存在 99990002「配置不存在」且不新建 |
+| `/sys/config/singleUpdate` | 仅登录（方法内判权） | 单配置更新（UC-0117）：入参 `{code, content}`，同 `singleDetail` 的格式校验与 `sys:config:{slug}` 判权；只更新已有行 `content`（其余列原样保留、不新建/不删行，缺失行 99990002「配置不存在」），落库并 `ConfigHolder.put(code, content)` 热更新（`HOME_PATH_CONFIG` 等更新后立即生效）；返回空信封 |
 | `/sys/dict/{save,remove,update,detail,page}` | `sys:dict:*` | 字典 CRUD（**gen 生成** + code 全局唯一） |
 | `/sys/dict/getByDictType` | 仅登录 | `[{label,value(+ext?)}]` 直返数组：DB（code+enabled）→ 枚举注册表 → 自定义注册表 → 空数组；dataType=2 时 value 转数值；出口不带 id/dataType（UC-0411/0413/0431③） |
 | `/sys/dict/enumDictList` / `customDictList` | 仅登录 | 枚举/自定义字典清单（boot2 DictScanner/CustomDictService 同位：注册中心存服务不存模型、请求时派生；dataType 整型 1\|2 或无键，UC-0431/0432）；枚举注册表与 boot2 @DictEnum 的 sys 域 + 基础件逐项对齐（18 个：yes_no/sex + 16 个 sys_*，同 key 同名同码表；wf_*/biz_*/dev_schema_* 随对应模块建再入册）；注册中心 = core `EnumDictRegistry` 框架件（main 建一实例传各模块，ConfigHolder 同链），声明跟模块走（sys 在 `modules/sys/enums/` 子包逐枚举一文件装配期灌入；getByDictType **DB 优先**，枚举只是回退/播种源——纯 SQL 喂种子同样成立） |
@@ -82,7 +84,7 @@
 | `/sys/taskExecutionHistory/{save,remove,update,detail,page,restore}` | `sys:taskExecutionHistory:*` | 任务历史 CRUD5 + 恢复（历史行复制为新队列行 state=0 未开始/新雪花 id/variable 兜底 "{}"，历史保留——boot2 同语义） |
 | `POST /sse/events` | 仅登录 | SSE 实时推送（UC-0608）：text/event-stream + 首帧 `{userId,type:"init",msg}` + 10s 心跳注释行保活（boot2 SseTaskRunner 同位） |
 
-- **HTTP 恒 200（含鉴权失败）**，业务码进 body：未登录/token 失效 `99990403`、无权限同 `99990403`、
+- **HTTP 恒 200（含鉴权失败）**，业务码进 body：未登录/token 失效 `99990403`、无权限码 `99990406`、
   `99990401` 只归登录「用户名或密码错误」（boot2 GlobalExceptionHandler 同约定，vben5 按 code 分支）；
 - 分页请求 `{pageNum, pageSize, keywords?, searchKeys?, m_{OP}_{col}?...}`，响应 data 形状
   `recordCount/totalPage/pageSize/pageNum/rows`；

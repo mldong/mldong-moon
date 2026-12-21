@@ -37,6 +37,12 @@ pub impl @dao.ConfigDao for ConfigRepository with fn find_by_id(self, id) {
 }
 
 ///|
+pub impl @dao.ConfigDao for ConfigRepository with fn find_by_code(self, code) {
+  // base_where 自动追加 is_deleted = 0，即 code + is_deleted=0（与 Java findByCode 同口径）
+  self.base.find_one(@core.where_().eq("code", @core.S(code)))
+}
+
+///|
 pub impl @dao.ConfigDao for ConfigRepository with fn find_by_ids(self, ids) {
   let vals : Array[@core.SqlValue] = []
   for id in ids {
@@ -98,6 +104,7 @@ pub extend ConfigRepository with @dao.ConfigDao::{
   update,
   remove_by_ids,
   find_by_id,
+  find_by_code,
   find_by_ids,
   page,
   check_unique,

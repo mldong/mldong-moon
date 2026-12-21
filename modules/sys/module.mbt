@@ -90,7 +90,7 @@ pub fn[S : @port.TokenStore, P : @port.PermissionProvider] install(
     }
     // config —— cmd/gen 生成 + public/holder 二次开发（直接改生成物，扩展内容在文件内标注）
     let config_svc = @svc.ConfigServiceImpl::{ dao: config_dao, holder: Some(holder) }
-    @ctrl.register_config(ctx, config_svc, g, async fn() raise @core.MldongError { config_dao.list_public() }) catch {
+    @ctrl.register_config(ctx, config_svc, rbac_svc, g, async fn() raise @core.MldongError { config_dao.list_public() }) catch {
       e => abort("sys 模块 config 路由注册失败: \{e}")
     }
     // dict/dictItem —— cmd/gen 生成 + getByDictType/enumDictList/customDictList 二次开发

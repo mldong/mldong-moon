@@ -60,6 +60,55 @@ pub fn config_parse_update(body : Json) -> ConfigSaveReq raise @core.MldongError
 }
 
 ///|
+/// 单配置详情入参（UC-0117）：schema 只声明 code 且放行任意值/缺省——
+/// 格式校验统一由方法内 `^[A-Z][A-Z0-9_]*$` 兜底（报「配置编码格式不正确」），
+/// 不让 zod 先报别的 msg。
+pub(all) struct ConfigSingleDetailReq {
+  code : String
+}
+
+///|
+/// 单配置更新入参（UC-0117）：content 缺失/空串语义与 config_parse_update 一致
+pub(all) struct ConfigSingleUpdateReq {
+  code : String
+  content : String?
+}
+
+///|
+let config_single_detail_schema : @moon_zod.Schema = @moon_zod.object({
+  "code": @moon_zod.any().optional(),
+})
+
+///|
+let config_single_update_schema : @moon_zod.Schema = @moon_zod.object({
+  "code": @moon_zod.any().optional(),
+  "content": @moon_zod.string().optional(),
+})
+
+///|
+pub fn config_parse_single_detail(body : Json) -> ConfigSingleDetailReq raise @core.MldongError {
+  match config_single_detail_schema.parse(body) {
+    Ok(data) =>
+      {
+        code: @core.text_or(data, "code", ""),
+      }
+    Err(errors) => raise @core.MldongError::InvalidParam(errors[0].to_string())
+  }
+}
+
+///|
+pub fn config_parse_single_update(body : Json) -> ConfigSingleUpdateReq raise @core.MldongError {
+  match config_single_update_schema.parse(body) {
+    Ok(data) =>
+      {
+        code: @core.text_or(data, "code", ""),
+        content: @core.get_text(data, "content"),
+      }
+    Err(errors) => raise @core.MldongError::InvalidParam(errors[0].to_string())
+  }
+}
+
+///|
 /// 分页入参：m_* 动态条件由 core 通用查询件解析，keywords 交 service 按列白名单应用
 pub(all) struct ConfigPageReq {
   page_num : Int

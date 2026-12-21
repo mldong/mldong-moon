@@ -1,6 +1,6 @@
 // 密码散列与盐 —— 对齐 boot2 口径：md5(密码明文 + 盐) 小写 hex，
 // 盐 = 8 位小写字母+数字随机串（boot2 生成件同字母表）。
-// 默认密码机制对齐 boot2 save/resetPwd：新建/重置用户发 DEFAULT_PASSWORD，不收用户自报密码。
+// 默认密码机制对齐 boot2 save/resetPwd：新建未传密码/重置用户发 DEFAULT_PASSWORD。
 
 ///|
 /// 新建/重置用户的默认密码明文（boot2 ConstantContextHolder.getDefaultPassword() 同位；
