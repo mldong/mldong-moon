@@ -100,6 +100,7 @@ pub(all) struct MenuPageReq {
   m : @core.Wrapper
   keywords : String
   search_keys : String
+  filter_by_user : Int?
 }
 
 ///|
@@ -112,9 +113,10 @@ pub fn menu_parse_page(body : Json) -> MenuPageReq raise @core.MldongError {
   {
     page_num,
     page_size,
-    m: @core.parse_m_params(body, exclude=["pageNum", "pageSize", "keywords", "searchKeys", "orderBy"]),
+    m: @core.parse_m_params(body, exclude=["pageNum", "pageSize", "keywords", "searchKeys", "orderBy", "filterByUser"]),
     keywords: @core.text_or(body, "keywords", ""),
     search_keys: @core.text_or(body, "searchKeys", ""),
+    filter_by_user: @core.get_int(body, "filterByUser"),
   }
 }
 

@@ -63,7 +63,11 @@ pub fn[S : @port.TokenStore, P : @port.PermissionProvider, T : @svc.MenuService]
   let tree_handler : @mb.Handler = @web.wrap(async fn(request) -> Json raise @core.MldongError {
     let ctx = @web.ctx_of(request)
     let req = @dto.menu_parse_page(@web.json_body(request))
-    let nodes = svc.tree(ctx, req)
+    let super_admin = match @mbguard.principal_of(request) {
+      Some(p) => p.super_admin
+      None => false
+    }
+    let nodes = svc.tree(ctx, super_admin, req)
     let arr : Array[Json] = []
     for n in nodes {
       arr.push(menu_node_json(n))
@@ -131,6 +135,7 @@ fn menu_node_json(n : @svc.MenuNode) -> Json {
     Object(m) => m
     _ => Map([], capacity=0)
   }
+  let _ = base.set("disabled", Json::boolean(n.disabled))
   let arr : Array[Json] = []
   for c in n.children {
     arr.push(menu_node_json(c))

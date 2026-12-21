@@ -172,6 +172,31 @@ pub fn parse_user_id(login_id : String) -> Int64? {
 }
 
 ///|
+/// 对齐 Java RbacServiceImpl.saveRoleMenu：
+/// 非超管只保留自己拥有的菜单，并保留角色原有但当前用户无权操作的菜单。
+pub fn merge_role_menu_ids(
+  menu_ids : Array[Int64],
+  owned_ids : Array[Int64],
+  existing_ids : Array[Int64],
+  is_super_admin : Bool,
+) -> Array[Int64] {
+  let result : Array[Int64] = []
+  for id in menu_ids {
+    if id != 0L && (is_super_admin || owned_ids.contains(id)) && !result.contains(id) {
+      result.push(id)
+    }
+  }
+  if !is_super_admin {
+    for id in existing_ids {
+      if id != 0L && !owned_ids.contains(id) && !result.contains(id) {
+        result.push(id)
+      }
+    }
+  }
+  result
+}
+
+///|
 /// extra 里取 appCode（登录端点塞的会话属性），缺省 platform
 fn app_code_of(extra : Map[String, String]) -> String {
   match extra.get("appCode") {

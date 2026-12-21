@@ -9,8 +9,9 @@ pub(open) trait MenuService {
   async fn find_by_id(Self, @core.Ctx, Int64) -> @entity.Menu raise @core.MldongError
   async fn page(Self, @core.Ctx, @dto.MenuPageReq) -> (Int, Array[@entity.Menu]) raise @core.MldongError
   /// 菜单树（boot2 /sys/menu/tree 同位：appCode 缺省取登录上下文，sort 升序建树，
-  /// 孤儿挂回根；节点 = menu 全字段 + children + ext 空不出键）
-  async fn tree(Self, @core.Ctx, @dto.MenuPageReq) -> Array[MenuNode] raise @core.MldongError
+  /// 孤儿挂回根；节点 = menu 全字段 + children + ext 空不出键；
+  /// 非超管 + filterByUser=1 时未拥有菜单标 disabled=true）
+  async fn tree(Self, @core.Ctx, super_admin : Bool, @dto.MenuPageReq) -> Array[MenuNode] raise @core.MldongError
   /// 菜单平铺列表（boot2 /sys/menu/list 同位：orderBy 缺省 sort asc）
   async fn list(Self, @core.Ctx, @dto.MenuPageReq) -> Array[@entity.Menu] raise @core.MldongError
   /// 应用列表（boot2 /sys/menu/appList 同位：字典 app_list 域 → 静态回退）
@@ -51,10 +52,15 @@ fn menu_app_code_of(ctx : @core.Ctx) -> String {
 pub(all) struct MenuNode {
   menu : @entity.Menu
   children : Array[MenuNode]
+  disabled : Bool
 }
 
 ///|
-pub fn build_menu_tree(items : Array[@entity.Menu]) -> Array[MenuNode] {
+fn build_menu_tree_impl(
+  items : Array[@entity.Menu],
+  owned_ids : Array[Int64],
+  filter_by_user : Bool,
+) -> Array[MenuNode] {
   let by_parent : Map[String, Array[@entity.Menu]] = Map([], capacity=0)
   let ids : Map[String, Bool] = Map([], capacity=0)
   for m in items {
@@ -82,13 +88,27 @@ pub fn build_menu_tree(items : Array[@entity.Menu]) -> Array[MenuNode] {
       Some(arr) => arr.map(attach)
       None => []
     }
-    { menu: m, children }
+    let disabled = if filter_by_user { !owned_ids.contains(m.id) } else { false }
+    { menu: m, children, disabled }
   }
 
   match by_parent.get("0") {
     Some(roots) => roots.map(attach)
     None => []
   }
+}
+
+///|
+pub fn build_menu_tree(items : Array[@entity.Menu]) -> Array[MenuNode] {
+  build_menu_tree_impl(items, [], false)
+}
+
+///|
+pub fn build_menu_tree_with_owned(
+  items : Array[@entity.Menu],
+  owned_ids : Array[Int64],
+) -> Array[MenuNode] {
+  build_menu_tree_impl(items, owned_ids, true)
 }
 
 ///|
@@ -209,12 +229,24 @@ pub impl[R : @dao.MenuDao] MenuService for MenuServiceImpl[R] with fn page(self,
 }
 
 ///|
-pub impl[R : @dao.MenuDao] MenuService for MenuServiceImpl[R] with fn tree(self, ctx, req) {
+pub impl[R : @dao.MenuDao] MenuService for MenuServiceImpl[R] with fn tree(self, ctx, super_admin, req) {
   let w = @core.where_()
   let _ = w.append(req.m)
   apply_app_code_default(ctx, w)
   let items = self.dao.list_flat(w)
-  build_menu_tree(items)
+  if !super_admin && req.filter_by_user == Some(1) {
+    let uid = match ctx.user_id {
+      Some(u) => u
+      None => 0L
+    }
+    let app = menu_app_code_of(ctx)
+    let owned_ids = ((self.menu_ids_of)(uid, app)) catch {
+      _ => []
+    }
+    build_menu_tree_with_owned(items, owned_ids)
+  } else {
+    build_menu_tree(items)
+  }
 }
 
 ///|

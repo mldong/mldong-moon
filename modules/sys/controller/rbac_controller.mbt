@@ -79,7 +79,7 @@ pub fn[
   dao : R,
   g : @mbguard.Guard[S, P],
 ) -> Unit raise {
-  // 角色-菜单授权（删旧插新全量覆盖；[{roleId}] 空补语义=清空）
+  // 角色-菜单授权（对齐 Java：非超管仅可分配自己拥有的菜单并保留原有越权项）
   let save_role_menu_handler : @mb.Handler = @web.wrap(async fn(request) -> Json raise @core.MldongError {
     let body = @web.json_body(request)
     let pairs = rbac_pairs_of(body, "roleId", "menuId")
@@ -93,7 +93,33 @@ pub fn[
         menu_ids.push(pair.1)
       }
     }
-    dao.grant_menus(role_id, menu_ids)
+    let ctx = @web.ctx_of(request)
+    let p = match @mbguard.principal_of(request) {
+      Some(p) => p
+      None => raise @core.MldongError::NotFound("会话无主体")
+    }
+    let owned_ids : Array[Int64] = if p.super_admin {
+      []
+    } else {
+      let uid = match @svc.parse_user_id(p.login_id) {
+        Some(id) => id
+        None => raise @core.MldongError::NotFound("登录主体非法: \{p.login_id}")
+      }
+      let app = ctx.resolve_app_code(None)
+      dao.find_menu_ids_by_user(uid, app)
+    }
+    let existing_ids : Array[Int64] = if p.super_admin {
+      []
+    } else {
+      dao.find_menu_ids_by_role(role_id)
+    }
+    let final_menu_ids = @svc.merge_role_menu_ids(
+      menu_ids,
+      owned_ids,
+      existing_ids,
+      p.super_admin,
+    )
+    dao.grant_menus(role_id, final_menu_ids)
     @core.ok_empty()
   })
   // 角色的菜单 id 清单（授权页回显）
